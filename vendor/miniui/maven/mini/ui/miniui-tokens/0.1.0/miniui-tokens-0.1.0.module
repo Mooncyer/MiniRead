@@ -1,0 +1,102 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "mini.ui",
+    "module": "miniui-tokens",
+    "version": "0.1.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "8.13"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 8,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "1.9.20"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "miniui-tokens-0.1.0.jar",
+          "url": "miniui-tokens-0.1.0.jar",
+          "size": 18590,
+          "sha512": "12b823c96dd5b921ebd3afff99c80c21a5e0037528eacfe2064a3445d01ebef2ceaf7bf42dfa74755ce0980853b45288449caa8bfbdd22aa1a715fe5378e8271",
+          "sha256": "bf1746bb44452cedd7669e3840226a83907d6206b4afff1351226169554a19ff",
+          "sha1": "12189a1cc320a0d1dae973c15222d5c641eca7dc",
+          "md5": "fbd6e5ba4ec308b8465adcf1b487beda"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 8,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "1.9.20"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "miniui-tokens-0.1.0.jar",
+          "url": "miniui-tokens-0.1.0.jar",
+          "size": 18590,
+          "sha512": "12b823c96dd5b921ebd3afff99c80c21a5e0037528eacfe2064a3445d01ebef2ceaf7bf42dfa74755ce0980853b45288449caa8bfbdd22aa1a715fe5378e8271",
+          "sha256": "bf1746bb44452cedd7669e3840226a83907d6206b4afff1351226169554a19ff",
+          "sha1": "12189a1cc320a0d1dae973c15222d5c641eca7dc",
+          "md5": "fbd6e5ba4ec308b8465adcf1b487beda"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "miniui-tokens-0.1.0-sources.jar",
+          "url": "miniui-tokens-0.1.0-sources.jar",
+          "size": 2852,
+          "sha512": "55b6725e09a258b1c9e17fd3bd6273354c18fd7a4b6af4edb39702fe67ebd056c393b8250fa8acd8c274cdb0ed68149513c7140ee505abeb55cba3ad26f9ae1f",
+          "sha256": "be10fbeed547555680f1935a4ea7f3d436ec9e62de8ad095bb52c5d5800b68cd",
+          "sha1": "b94f6e9beda056f65d8625fd15b15c06edd13453",
+          "md5": "d5761bbc5107bf3b2ccd1a1645d7b426"
+        }
+      ]
+    }
+  ]
+}

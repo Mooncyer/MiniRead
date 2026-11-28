@@ -1,14 +1,12 @@
 package mini.read
 
 import android.Manifest
+import android.animation.ArgbEvaluator
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.content.res.ColorStateList
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -39,24 +37,34 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import mini.ui.MiniButtonStyle
+import mini.ui.MiniStatus
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.RandomAccessFile
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.roundToInt
 
-private data class LoadedWindow(val currentStart: Long, val starts: List<Long>, val pages: List<Page>)
+private data class LoadedWindow(
+    val currentStart: Long, val starts: List<Long>, val pages: List<Page>,
+    val jumpByte: Long?, val jumpSourceOffset: Int?,
+)
+private data class ReaderAnchor(val pageStart: Long, val charactersIntoPage: Int, val exactByte: Long?, val atEnd: Boolean)
+private data class ProgressJump(val index: Utf8CharacterIndex, val character: Long)
+private data class CachedCharacterIndex(val file: File, val modified: Long, val index: Utf8CharacterIndex)
+private class ActionProgress(val index: Utf8CharacterIndex, val value: TextView, position: Long) {
+    val crown = ReadingProgress.Crown()
+    var position = position
+    var adjusted = false
+}
 
 class MainActivity : Activity() {
     private enum class Screen { DIRECTORY, SETTINGS, READER, ACTIONS }
@@ -81,8 +89,10 @@ class MainActivity : Activity() {
     private var readerText: TextView? = null
     private var readerPageColumn: LinearLayout? = null
     private var loadedPages = mutableListOf<Page>()
-    private var readerProgress: TextView? = null
-    private var readerTitle: TextView? = null
+    private var characterIndex: CachedCharacterIndex? = null
+    private var progressTask: Future<*>? = null
+    private var actionProgress: ActionProgress? = null
+    private var readerJumpByte: Long? = null
     private var currentPageStart = 0L
     private var currentPageNext = 0L
     private var pageStarts = mutableListOf<Long>()
@@ -109,29 +119,23 @@ class MainActivity : Activity() {
     private val storageRequestCode = 41
     private val importRequestCode = 42
 
-    private val backgroundDark = Color.rgb(10, 13, 15)
-    private val panelDark = Color.rgb(25, 31, 34)
-    private val textDark = Color.rgb(235, 241, 240)
-    private val mutedDark = Color.rgb(157, 174, 174)
-    private val accent = Color.rgb(119, 224, 207)
-    private val backgroundLight = Color.rgb(246, 248, 247)
-    private val panelLight = Color.rgb(229, 237, 235)
-    private val textLight = Color.rgb(22, 30, 31)
-    private val mutedLight = Color.rgb(76, 96, 95)
+    private lateinit var ui: MiniReadUi
+    private val colors get() = ui.tokens.colors
 
     private val rootDirectory: File
-        get() = File(Environment.getExternalStorageDirectory(), "MiniRead")
+        get() = File(Environment.getExternalStorageDirectory(), getString(R.string.library_directory))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("miniread", MODE_PRIVATE)
         darkMode = prefs.getBoolean("dark_mode", true)
-        applySystemTheme()
+        ui = MiniReadUi(this, darkMode)
         root = SwipeFrameLayout(this) { direction ->
             if (direction > 0) navigateBack() else navigateForward()
         }
-        root.setBackgroundColor(if (darkMode) backgroundDark else backgroundLight)
+        root.setBackgroundColor(colors.background)
         setContentView(root)
+        applySystemTheme()
         handleIntent(intent)
         ensureStorageAndShowDirectory()
     }
@@ -142,6 +146,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        clearActionProgress()
         executor.shutdownNow()
         activeReader?.close()
         super.onDestroy()
@@ -280,8 +285,21 @@ class MainActivity : Activity() {
             var delta = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
             if (delta == 0f) delta = event.getAxisValue(MotionEvent.AXIS_SCROLL)
             if (delta == 0f) delta = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
-            if (delta != 0f) {
-                val sensitivity = prefs.getInt("crown_sensitivity", 4).coerceIn(1, 8).toFloat()
+            if (delta.isFinite() && delta != 0f) {
+                val setting = prefs.getInt("crown_sensitivity", 4).coerceIn(1, 8)
+                val progress = actionProgress
+                if (screen == Screen.ACTIONS && progress != null) {
+                    val total = progress.index.totalCharacters
+                    val percent = ReadingProgress.percent(progress.position, total)
+                    val next = progress.crown.step(delta, setting, percent)
+                    if (next != percent) {
+                        progress.position = ReadingProgress.character(next, total)
+                        progress.adjusted = true
+                        renderActionProgress(progress)
+                    }
+                    return true
+                }
+                val sensitivity = setting.toFloat()
                 crownRemainder += delta
                 val pixels = (crownRemainder * sensitivity).roundToInt()
                 if (pixels != 0) {
@@ -382,12 +400,7 @@ class MainActivity : Activity() {
     }
 
     private fun showPermissionMessage() {
-        root.removeAllViews()
-        val column = pageColumn()
-        addHeader(column, getString(R.string.app_name), getString(R.string.app_subtitle))
-        addBodyText(column, getString(R.string.permission_needed), true)
-        val open = actionButton("${getString(R.string.settings)}  ›")
-        open.setOnClickListener {
+        val open = ui.components.button(getString(R.string.settings)) {
             if (Build.VERSION.SDK_INT >= 30) {
                 awaitingStorageSettings = true
                 try {
@@ -400,11 +413,14 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
             }
         }
-        column.addView(open)
-        mountPage(column)
+        val body = ui.components.status(MiniStatus.ERROR, getString(R.string.permission_needed), action = open)
+        mountPage(ui.scrollPage(getString(R.string.app_name), body))
     }
 
     private fun showDirectory() {
+        clearActionProgress()
+        characterIndex = null
+        readerJumpByte = null
         screen = Screen.DIRECTORY
         actionOrigin = ActionOrigin.DIRECTORY
         readerGeneration++
@@ -419,138 +435,96 @@ class MainActivity : Activity() {
         setSystemBarsHidden(false)
         editorMode = false
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        root.removeAllViews()
-        val page = pageColumn()
-        val toolbar = LinearLayout(this)
-        toolbar.orientation = LinearLayout.HORIZONTAL
-        toolbar.gravity = Gravity.CENTER_VERTICAL
-        val title = label(getString(R.string.app_name), 17f, true)
-        title.isClickable = true
-        title.isFocusable = true
-        title.contentDescription = getString(R.string.exit_app)
-        title.setOnClickListener { finish() }
-        toolbar.addView(title, LinearLayout.LayoutParams(0, 38.dp(), 1f))
-        val settings = actionButton("⚙")
-        settings.contentDescription = getString(R.string.settings)
-        settings.minHeight = 38.dp()
-        settings.minWidth = 38.dp()
-        settings.setOnClickListener { showSettings() }
-        toolbar.addView(settings, LinearLayout.LayoutParams(40.dp(), 38.dp()))
-        page.addView(toolbar)
 
-        val scroll = ScrollView(this)
-        scroll.isFillViewport = true
-        val list = LinearLayout(this)
-        list.orientation = LinearLayout.VERTICAL
-        list.setPadding(0, 2.dp(), 0, 4.dp())
+        val page = ui.components.page()
+        val toolbar = LinearLayout(ui.widgetContext).apply { gravity = Gravity.CENTER_VERTICAL }
+        val title = TextView(ui.widgetContext).apply {
+            text = getString(R.string.app_name)
+            textSize = 20f
+            setTextColor(colors.onBackground)
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            minimumHeight = ui.tokens.dimensions.touchMin.dp()
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            contentDescription = getString(R.string.exit_app)
+            isFocusable = true
+            setOnClickListener { finish() }
+        }
+        toolbar.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        val settings = ui.components.iconButton(
+            getDrawable(R.drawable.ic_settings)!!,
+            getString(R.string.settings),
+        ) { showSettings() }
+        toolbar.addView(settings, LinearLayout.LayoutParams(-2, -2).apply {
+            marginStart = ui.tokens.dimensions.spaceXs.dp()
+        })
+        ui.addRow(page, toolbar)
+
+        val list = ui.column()
         val files = libraryFiles()
         if (files.isEmpty()) {
-            val empty = addBodyText(list, getString(R.string.no_documents), false)
-            empty.setPadding(12.dp(), 28.dp(), 12.dp(), 28.dp())
+            ui.addRow(list, ui.components.status(
+                MiniStatus.EMPTY, getString(R.string.empty), getString(R.string.no_documents),
+            ))
         } else {
-            files.forEach { file ->
-                val row = documentRow(file)
-                list.addView(row, LinearLayout.LayoutParams(-1, 52.dp()).apply { bottomMargin = 4.dp() })
-            }
+            files.forEach { file -> ui.addRow(list, documentRow(file)) }
         }
-        scroll.addView(list)
-        page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        page.addView(ui.scroll(list), LinearLayout.LayoutParams(-1, 0, 1f))
         mountPage(page)
     }
 
-    private fun showSettings() {
+    private fun showSettings(scrollY: Int = 0) {
         screen = Screen.SETTINGS
         immersiveReader = false
         setSystemBarsHidden(false)
-        root.removeAllViews()
-        val page = pageColumn()
-        page.addView(label(getString(R.string.settings), 17f, true), LinearLayout.LayoutParams(-1, 22.dp()))
+        val body = ui.column()
+        val components = ui.components
+        ui.addRow(body, components.button(getString(R.string.import_document)) { launchImporter() })
+        ui.addRow(body, components.button(getString(R.string.new_document), MiniButtonStyle.SECONDARY) { createNewDocument() })
+        ui.addRow(body, components.seekRow(
+            getString(R.string.font_label), 0..12, prefs.getInt("font_size", 4),
+            valueText = { fontSizeSp(it).toInt().toString() },
+        ) { prefs.edit().putInt("font_size", it).apply() })
+        ui.addRow(body, components.seekRow(
+            getString(R.string.crown_sensitivity), 1..8, prefs.getInt("crown_sensitivity", 4),
+        ) { prefs.edit().putInt("crown_sensitivity", it).apply() })
 
-        val import = actionButton(getString(R.string.import_document))
-        import.setOnClickListener { launchImporter() }
-        page.addView(import, LinearLayout.LayoutParams(-1, 36.dp()).apply { bottomMargin = 3.dp() })
-        val newFile = actionButton(getString(R.string.new_document))
-        newFile.setOnClickListener { createNewDocument() }
-        page.addView(newFile, LinearLayout.LayoutParams(-1, 36.dp()).apply { bottomMargin = 5.dp() })
-
-        val fontTitle = label(getString(R.string.font_label), 15f, true)
-        page.addView(fontTitle, LinearLayout.LayoutParams(-1, 20.dp()))
-        val fontRow = LinearLayout(this)
-        fontRow.gravity = Gravity.CENTER_VERTICAL
-        val seek = SeekBar(this)
-        seek.max = 12
-        seek.progress = prefs.getInt("font_size", 4).coerceIn(0, 12)
-        fontRow.addView(seek, LinearLayout.LayoutParams(0, 36.dp(), 1f))
-        val sizeValue = label(fontSizeSp().toInt().toString(), 13f, false)
-        fontRow.addView(sizeValue, LinearLayout.LayoutParams(34.dp(), 36.dp()))
-        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
-                prefs.edit().putInt("font_size", value).apply()
-                sizeValue.text = fontSizeSp().toInt().toString()
+        val themeRow = LinearLayout(ui.widgetContext)
+        listOf(true to R.string.dark_mode, false to R.string.light_mode).forEach { (isDark, label) ->
+            val selected = darkMode == isDark
+            val style = if (selected) MiniButtonStyle.PRIMARY else MiniButtonStyle.SECONDARY
+            val button = components.button(getString(label), style) { setDarkMode(isDark) }.apply {
+                isSelected = selected
             }
-            override fun onStartTrackingTouch(bar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(bar: SeekBar?) = Unit
-        })
-        page.addView(fontRow, LinearLayout.LayoutParams(-1, 32.dp()).apply { bottomMargin = 2.dp() })
-
-        val crownTitle = label(getString(R.string.crown_sensitivity), 15f, true)
-        page.addView(crownTitle, LinearLayout.LayoutParams(-1, 20.dp()))
-        val crownRow = LinearLayout(this)
-        crownRow.gravity = Gravity.CENTER_VERTICAL
-        val crownSeek = SeekBar(this)
-        crownSeek.max = 7
-        val crownValue = label(prefs.getInt("crown_sensitivity", 4).coerceIn(1, 8).toString(), 13f, false)
-        crownSeek.progress = prefs.getInt("crown_sensitivity", 4).coerceIn(1, 8) - 1
-        crownSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
-                val sensitivity = (value + 1).coerceIn(1, 8)
-                prefs.edit().putInt("crown_sensitivity", sensitivity).apply()
-                crownValue.text = sensitivity.toString()
-            }
-            override fun onStartTrackingTouch(bar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(bar: SeekBar?) = Unit
-        })
-        crownRow.addView(crownSeek, LinearLayout.LayoutParams(0, 32.dp(), 1f))
-        crownRow.addView(crownValue, LinearLayout.LayoutParams(34.dp(), 32.dp()))
-        page.addView(crownRow, LinearLayout.LayoutParams(-1, 32.dp()).apply { bottomMargin = 2.dp() })
-
-        val themeTitle = label("${getString(R.string.dark_mode)} / ${getString(R.string.light_mode)}", 14f, true)
-        page.addView(themeTitle, LinearLayout.LayoutParams(-1, 18.dp()))
-        val themeRow = LinearLayout(this)
-        themeRow.orientation = LinearLayout.HORIZONTAL
-        val dark = actionButton(getString(R.string.dark_mode))
-        val light = actionButton(getString(R.string.light_mode))
-        dark.setOnClickListener { setDarkMode(true) }
-        light.setOnClickListener { setDarkMode(false) }
-        themeRow.addView(dark, LinearLayout.LayoutParams(0, 36.dp(), 1f).apply { rightMargin = 6.dp() })
-        themeRow.addView(light, LinearLayout.LayoutParams(0, 36.dp(), 1f))
-        page.addView(themeRow)
-        val scroll = ScrollView(this)
-        scroll.isFillViewport = true
-        scroll.setBackgroundColor(if (darkMode) backgroundDark else backgroundLight)
-        val wrapper = LinearLayout(this)
-        wrapper.orientation = LinearLayout.VERTICAL
-        wrapper.setBackgroundColor(if (darkMode) backgroundDark else backgroundLight)
-        wrapper.minimumHeight = resources.displayMetrics.heightPixels
-        wrapper.addView(page)
-        scroll.addView(wrapper)
-        mountPage(scroll)
+            themeRow.addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (!isDark) marginStart = ui.tokens.dimensions.spaceXs.dp()
+            })
+        }
+        ui.addRow(body, themeRow)
+        val page = ui.scrollPage(getString(R.string.settings), body)
+        mountPage(page)
+        if (scrollY > 0) findScrollView(page)?.let { scroll -> scroll.post { scroll.scrollTo(0, scrollY) } }
     }
 
     private fun setDarkMode(value: Boolean) {
+        if (darkMode == value) return
+        val settingsScrollY = if (screen == Screen.SETTINGS) findScrollView(root)?.scrollY ?: 0 else 0
         darkMode = value
         prefs.edit().putBoolean("dark_mode", value).apply()
-        root.setBackgroundColor(if (value) backgroundDark else backgroundLight)
+        ui = MiniReadUi(this, value)
+        root.setBackgroundColor(colors.background)
         applySystemTheme()
         when (screen) {
             Screen.DIRECTORY -> showDirectory()
-            Screen.SETTINGS -> showSettings()
+            Screen.SETTINGS -> showSettings(settingsScrollY)
             Screen.READER -> showReader()
             Screen.ACTIONS -> showActions()
         }
     }
 
-    private fun showReader() {
+    private fun showReader(jump: ProgressJump? = null, resume: Boolean = true) {
+        clearActionProgress()
         if (editorMode) {
             val value = editor?.text?.toString() ?: editorDraft
             val cursor = editor?.selectionStart?.coerceAtLeast(0) ?: editorCursor
@@ -568,15 +542,16 @@ class MainActivity : Activity() {
         immersiveReader = true
         setSystemBarsHidden(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val scroll = ScrollView(this)
+        val scroll = ScrollView(ui.widgetContext)
         scroll.isFillViewport = true
-        scroll.setBackgroundColor(if (darkMode) backgroundDark else backgroundLight)
-        val column = LinearLayout(this)
-        column.orientation = LinearLayout.VERTICAL
-        column.setBackgroundColor(if (darkMode) backgroundDark else backgroundLight)
+        scroll.setBackgroundColor(colors.background)
+        val column = ui.column()
+        column.setBackgroundColor(colors.background)
         readerPageColumn = column
+        readerJumpByte = null
         scroll.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
-            if (programmaticPageChange) return@setOnScrollChangeListener
+            if (programmaticPageChange || readerScroll !== scroll || screen != Screen.READER) return@setOnScrollChangeListener
+            if (scrollY != oldScrollY) readerJumpByte = null
             updateVisiblePage(scrollY)
             val range = (column.height - scroll.height).coerceAtLeast(0)
             if (scrollY > oldScrollY && scrollY >= range - 120.dp()) loadNextPageIfNeeded()
@@ -588,16 +563,18 @@ class MainActivity : Activity() {
             false
         }
         readerScroll = scroll
-        readerTitle = null
-        readerProgress = null
         readerText = null
         loadedPages.clear()
         scroll.addView(column, ViewGroup.LayoutParams(-1, -2))
         mountPage(scroll)
-        loadInitialReaderWindow(currentPageStart)
+        loadInitialReaderWindow(currentPageStart, jump, resume)
     }
 
     private fun showActions(origin: ActionOrigin? = null) {
+        clearActionProgress()
+        val fromReader = screen == Screen.READER && !editorMode && origin != ActionOrigin.DIRECTORY
+        if (fromReader) saveProgress()
+        val anchor = if (fromReader) captureReaderAnchor() else null
         if (origin != null) {
             actionOrigin = origin
         } else if (screen != Screen.ACTIONS) {
@@ -616,32 +593,107 @@ class MainActivity : Activity() {
         immersiveReader = false
         setSystemBarsHidden(false)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        root.removeAllViews()
-        val page = pageColumn()
-        page.addView(label(activeFile?.let { displayTitle(it) } ?: externalName, 16f, true), LinearLayout.LayoutParams(-1, 28.dp()))
+        val body = ui.column()
+        val components = ui.components
+        val file = activeFile
+        val progressSlot = FrameLayout(ui.widgetContext).apply { visibility = View.GONE }
+        if (actionOrigin == ActionOrigin.READER && !editorMode && file != null) body.addView(progressSlot)
         if (activeExternal) {
-            val import = actionButton(getString(R.string.import_to_notes))
-            import.setOnClickListener { importExternalToLibrary() }
-            page.addView(import, LinearLayout.LayoutParams(-1, 44.dp()).apply { bottomMargin = 4.dp() })
+            ui.addRow(body, components.button(getString(R.string.import_to_notes)) { importExternalToLibrary() })
         } else if (editorMode) {
-            val exit = actionButton(getString(R.string.exit_edit))
-            exit.setOnClickListener { finishEditing() }
-            page.addView(exit, LinearLayout.LayoutParams(-1, 44.dp()).apply { bottomMargin = 4.dp() })
-            val newline = actionButton(getString(R.string.insert_newline))
-            newline.setOnClickListener { insertNewline() }
-            page.addView(newline, LinearLayout.LayoutParams(-1, 44.dp()).apply { bottomMargin = 4.dp() })
+            ui.addRow(body, components.button(getString(R.string.exit_edit)) { finishEditing() })
+            ui.addRow(body, components.button(getString(R.string.insert_newline), MiniButtonStyle.SECONDARY) { insertNewline() })
         } else {
-            val rename = actionButton(getString(R.string.rename))
-            rename.setOnClickListener { showRenameDialog() }
-            page.addView(rename, LinearLayout.LayoutParams(-1, 44.dp()).apply { bottomMargin = 4.dp() })
-            val edit = actionButton(getString(R.string.edit))
-            edit.setOnClickListener { beginEditing() }
-            page.addView(edit, LinearLayout.LayoutParams(-1, 44.dp()).apply { bottomMargin = 4.dp() })
-            val delete = actionButton(getString(R.string.delete))
-            delete.setOnClickListener { confirmDelete() }
-            page.addView(delete, LinearLayout.LayoutParams(-1, 44.dp()).apply { bottomMargin = 4.dp() })
+            ui.addRow(body, components.button(getString(R.string.rename), MiniButtonStyle.SECONDARY) { showRenameDialog() })
+            ui.addRow(body, components.button(getString(R.string.edit)) { beginEditing() })
+            ui.addRow(body, components.button(getString(R.string.delete), MiniButtonStyle.DANGER) { confirmDelete() })
         }
-        mountPage(page)
+        mountPage(ui.scrollPage(activeFile?.let { displayTitle(it) } ?: externalName, body))
+        if (file != null && progressSlot.parent === body) prepareActionProgress(file, anchor, progressSlot)
+    }
+
+    private fun clearActionProgress() {
+        progressTask?.cancel(true)
+        progressTask = null
+        actionProgress = null
+    }
+
+    private fun captureReaderAnchor(): ReaderAnchor {
+        val file = activeFile ?: return ReaderAnchor(0L, 0, null, false)
+        val exact = readerJumpByte ?: if (loadedPages.isEmpty()) savedJumpByte(file) else null
+        val scroll = readerScroll
+        val column = readerPageColumn
+        if (scroll == null || column == null) return ReaderAnchor(currentPageStart, 0, exact, false)
+        val index = loadedPages.indices.firstOrNull { column.getChildAt(it).bottom > scroll.scrollY }
+            ?: loadedPages.lastIndex
+        val page = loadedPages.getOrNull(index) ?: return ReaderAnchor(currentPageStart, 0, exact, false)
+        val view = column.getChildAt(index) as? TextView
+        val layout = view?.layout
+        val atEnd = scroll.scrollY > 0 && !scroll.canScrollVertically(1) &&
+            loadedPages.lastOrNull()?.nextStart == activeReader?.length()
+        if (view == null || layout == null) return ReaderAnchor(page.start, 0, exact, atEnd)
+        val y = scroll.scrollY - view.top - view.totalPaddingTop
+        val displayed = view.text
+        val visible = layout.getLineStart(layout.getLineForVertical(y.coerceAtLeast(0)))
+        val source = if (file.extension.equals("md", true)) matchingLineOffset(displayed, page.text, visible) else visible
+        return ReaderAnchor(page.start, page.text.codePointCount(0, page.text.codePointBoundary(source)), exact, atEnd)
+    }
+
+    private fun prepareActionProgress(file: File, anchor: ReaderAnchor?, slot: FrameLayout) {
+        val length = file.length()
+        if (length <= ReadingProgress.MIN_CHARACTERS) return
+        val modified = file.lastModified()
+        val generation = readerGeneration
+        val cached = characterIndex?.takeIf { it.file == file && it.modified == modified && it.index.byteLength == length }
+        val snapshot = anchor ?: ReaderAnchor(currentPageStart, 0, savedJumpByte(file), false)
+        progressTask = executor.submit {
+            val result = runCatching {
+                val index = cached?.index ?: Utf8CharacterIndex.build(file)
+                val position = when {
+                    index.totalCharacters <= ReadingProgress.MIN_CHARACTERS -> 0L
+                    snapshot.exactByte != null -> index.characterAtByte(snapshot.exactByte)
+                    snapshot.atEnd -> index.totalCharacters
+                    else -> index.characterAtByte(snapshot.pageStart) + snapshot.charactersIntoPage
+                }
+                index to position.coerceIn(0L, index.totalCharacters)
+            }
+            mainHandler.post {
+                if (isDestroyed || generation != readerGeneration || screen != Screen.ACTIONS ||
+                    actionOrigin != ActionOrigin.READER || activeFile != file || !slot.isAttachedToWindow) return@post
+                progressTask = null
+                val (index, position) = result.getOrNull() ?: return@post
+                characterIndex = CachedCharacterIndex(file, modified, index)
+                if (index.totalCharacters <= ReadingProgress.MIN_CHARACTERS) return@post
+                val body = ui.column().apply {
+                    val d = ui.tokens.dimensions
+                    setPaddingRelative(0, d.spaceXs.dp(), 0, d.spaceSm.dp())
+                }
+                val title = TextView(ui.widgetContext).apply {
+                    text = getString(R.string.reading_progress)
+                    setTextSize(ui.tokens.dimensions.bodySp.toFloat())
+                    setTextColor(colors.onBackground)
+                    setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+                }
+                val value = TextView(ui.widgetContext).apply {
+                    setTextSize(ui.tokens.dimensions.captionSp.toFloat())
+                    setTextColor(colors.accent)
+                    fontFeatureSettings = "tnum"
+                }
+                body.addView(title)
+                body.addView(value)
+                slot.addView(body)
+                val progress = ActionProgress(index, value, position)
+                actionProgress = progress
+                renderActionProgress(progress)
+                slot.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun renderActionProgress(progress: ActionProgress) {
+        val total = progress.index.totalCharacters
+        progress.value.text = getString(R.string.reading_progress_value,
+            ReadingProgress.percent(progress.position, total), progress.position, total)
     }
 
     private fun beginEditing() {
@@ -672,6 +724,7 @@ class MainActivity : Activity() {
     }
 
     private fun showEditor(content: String, cursorPosition: Int = content.length) {
+        clearActionProgress()
         screen = Screen.READER
         readerGeneration++
         loading = false
@@ -681,12 +734,12 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         editorDraft = content
         editorCursor = cursorPosition.coerceIn(0, content.length)
-        val field = SwipeEditText(this) { direction ->
+        val field = SwipeEditText(ui.widgetContext) { direction ->
             if (direction < 0) showActions(ActionOrigin.EDITOR) else finishEditingToDirectory()
         }
         field.setText(content)
-        field.setTextColor(if (darkMode) textDark else textLight)
-        field.setHintTextColor(if (darkMode) mutedDark else mutedLight)
+        field.setTextColor(colors.onBackground)
+        field.setHintTextColor(colors.muted)
         field.setTextSize(fontSizeSp())
         field.setLineSpacing(2f, 1.15f)
         field.gravity = Gravity.TOP or Gravity.START
@@ -705,9 +758,9 @@ class MainActivity : Activity() {
                 editorCursor = field.selectionStart.coerceAtLeast(0)
             }
         })
-        val scroll = ScrollView(this)
+        val scroll = ScrollView(ui.widgetContext)
         scroll.isFillViewport = true
-        scroll.setBackgroundColor(if (darkMode) backgroundDark else backgroundLight)
+        scroll.setBackgroundColor(colors.background)
         scroll.addView(field, ViewGroup.LayoutParams(-1, -2))
         editorScroll = scroll
         mountPage(scroll)
@@ -760,8 +813,10 @@ class MainActivity : Activity() {
                     currentPageStart = 0L
                     currentPageNext = 0L
                     pageStarts.clear()
-                    restoreSavedPosition = false
-                    showReader()
+                    characterIndex = null
+                    prefs.edit().remove(progressKey(file)).remove(scrollRatioKey(file))
+                        .remove(viewportRatioKey(file)).remove(jumpKey(file)).apply()
+                    showReader(resume = false)
                 }
             }
         }
@@ -775,17 +830,22 @@ class MainActivity : Activity() {
         showEditor(target.text?.toString().orEmpty(), cursor)
     }
 
-    private fun loadInitialReaderWindow(offset: Long) {
+    private fun loadInitialReaderWindow(offset: Long, jump: ProgressJump?, resume: Boolean) {
         val file = activeFile ?: return
         val reader = activeReader ?: return
         val column = readerPageColumn ?: return
         val scroll = readerScroll ?: return
         loading = true
         val generation = readerGeneration
-        val ratio = prefs.getFloat(scrollRatioKey(file), 0f).coerceIn(0f, 1f)
+        val legacyRatio = if (resume) prefs.getFloat(scrollRatioKey(file), 0f).coerceIn(0f, 1f) else 0f
+        val viewportRatio = if (resume) prefs.getFloat(viewportRatioKey(file), -1f) else -1f
+        val savedJump = if (resume) savedJumpByte(file) else null
         executor.execute {
             val result = runCatching {
-                val indexed = reader.pageStartsUntil(offset)
+                val target = jump?.let { it.index.byteAtCharacter(it.character) } ?: savedJump
+                val length = reader.length()
+                val jumpByte = target?.coerceIn(0L, length)
+                val indexed = reader.pageStartsUntil((jumpByte ?: offset).coerceAtMost((length - 1).coerceAtLeast(0L)))
                 val currentStart = indexed.lastOrNull() ?: 0L
                 val starts = indexed.toMutableList()
                 val pages = mutableListOf<Page>()
@@ -800,7 +860,8 @@ class MainActivity : Activity() {
                     cursor = page.nextStart
                     starts += cursor
                 }
-                LoadedWindow(currentStart, starts.distinct().sorted(), pages)
+                val sourceOffset = jumpByte?.takeIf { it < length }?.let { reader.sourceOffset(currentStart, it) }
+                LoadedWindow(currentStart, starts.distinct().sorted(), pages, jumpByte, sourceOffset)
             }
             mainHandler.post main@{
                 if (isDestroyed || generation != readerGeneration || screen != Screen.READER ||
@@ -820,34 +881,53 @@ class MainActivity : Activity() {
                     loadedPages += page
                     column.addView(createReaderPageView(file, page))
                 }
-                column.post layout@{
-                    if (generation != readerGeneration || readerScroll !== scroll) return@layout
-                    val index = loadedPages.indexOfFirst { it.start == window.currentStart }.coerceAtLeast(0)
-                    val view = column.getChildAt(index)
-                    val pageRange = ((view?.height ?: 0) - scroll.height).coerceAtLeast(0)
-                    val targetY = (view?.top ?: 0) + (pageRange * ratio).roundToInt()
-                    scroll.scrollTo(0, targetY)
-                    currentPageStart = window.currentStart
-                    currentPageNext = loadedPages.getOrNull(index)?.nextStart ?: reader.length()
-                    restoreSavedPosition = false
-                    loading = false
-                    programmaticPageChange = false
-                    updateVisiblePage(scroll.scrollY)
-                    saveProgress()
-                }
+                scroll.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw(): Boolean {
+                        scroll.viewTreeObserver.removeOnPreDrawListener(this)
+                        if (generation != readerGeneration || readerScroll !== scroll) return true
+                        val index = loadedPages.indexOfFirst { it.start == window.currentStart }.coerceAtLeast(0)
+                        val view = column.getChildAt(index) as? TextView
+                        val pageHeight = view?.height ?: 0
+                        val legacyRange = (pageHeight - scroll.height).coerceAtLeast(0)
+                        val targetY = when {
+                            window.jumpByte != null && window.jumpByte == reader.length() -> column.height - scroll.height
+                            window.jumpByte == 0L -> 0
+                            window.jumpSourceOffset != null && view?.layout != null -> {
+                                val page = loadedPages[index]
+                                val source = window.jumpSourceOffset.coerceIn(0, page.text.length)
+                                val displayed = if (file.extension.equals("md", true))
+                                    matchingLineOffset(page.text, view.text, source) else source
+                                val line = view.layout.getLineForOffset(view.text.codePointBoundary(displayed))
+                                view.top + view.totalPaddingTop + view.layout.getLineTop(line)
+                            }
+                            else -> (view?.top ?: 0) + if (viewportRatio >= 0f)
+                                (pageHeight * viewportRatio.coerceIn(0f, 1f)).roundToInt() else (legacyRange * legacyRatio).roundToInt()
+                        }
+                        scroll.scrollTo(0, targetY.coerceAtLeast(0))
+                        readerJumpByte = window.jumpByte
+                        currentPageStart = window.currentStart
+                        currentPageNext = loadedPages.getOrNull(index)?.nextStart ?: reader.length()
+                        restoreSavedPosition = false
+                        loading = false
+                        programmaticPageChange = false
+                        updateVisiblePage(scroll.scrollY)
+                        saveProgress()
+                        return true
+                    }
+                })
             }
         }
     }
 
     private fun createReaderPageView(file: File, page: Page): TextView {
-        return TextView(this).apply {
-            setTextColor(if (darkMode) textDark else textLight)
+        return TextView(ui.widgetContext).apply {
+            setTextColor(colors.onBackground)
             setTextSize(fontSizeSp())
             setLineSpacing(2f, 1.18f)
             setPadding(8.dp(), 6.dp(), 8.dp(), 8.dp())
             setTextIsSelectable(true)
             setTypeface(Typeface.create("sans", Typeface.NORMAL))
-            setLinkTextColor(if (darkMode) accent else Color.rgb(0, 111, 97))
+            setLinkTextColor(colors.accent)
             movementMethod = LinkMovementMethod.getInstance()
             text = if (file.extension.equals("md", true)) markdownStyle(page.text) else SpannableStringBuilder(page.text)
         }
@@ -930,15 +1010,9 @@ class MainActivity : Activity() {
         readerScroll?.contentDescription = "readerWindow first=${loadedPages.firstOrNull()?.start ?: 0} current=${page.start} last=${loadedPages.lastOrNull()?.start ?: 0} scroll=${readerScroll?.scrollY ?: scrollY}"
     }
 
-    private fun updateProgress(file: File, start: Long) {
-        val percent = if (file.length() == 0L) 100 else ((start * 100L) / file.length()).toInt().coerceIn(0, 100)
-        readerProgress?.text = getString(R.string.page_indicator, percent)
-        prefs.edit().putLong(progressKey(file), start).apply()
-    }
-
     private fun saveProgress() {
         val file = activeFile ?: return
-        if (screen == Screen.READER && !editorMode && !loading && !programmaticPageChange) {
+        if (screen == Screen.READER && !editorMode && loadedPages.isNotEmpty() && !programmaticPageChange) {
             val scroll = readerScroll ?: return
             val column = readerPageColumn ?: return
             updateVisiblePage(scroll.scrollY)
@@ -947,65 +1021,61 @@ class MainActivity : Activity() {
             val localY = (scroll.scrollY - (view?.top ?: 0)).coerceAtLeast(0)
             val pageRange = ((view?.height ?: 0) - scroll.height).coerceAtLeast(0)
             val ratio = if (pageRange > 0) (localY.toFloat() / pageRange).coerceIn(0f, 1f) else 0f
+            val viewportRatio = if (view != null && view.height > 0)
+                (localY.toFloat() / view.height).coerceIn(0f, 1f) else 0f
             prefs.edit()
                 .putLong(progressKey(file), currentPageStart)
                 .putFloat(scrollRatioKey(file), ratio)
-                .apply()
+                .putFloat(viewportRatioKey(file), viewportRatio)
+                .apply {
+                    val exact = readerJumpByte
+                    if (exact == null) remove(jumpKey(file)) else putLong(jumpKey(file), exact)
+                }.apply()
         }
     }
 
     private fun showRenameDialog() {
         val file = activeFile ?: return
-        val input = EditText(this)
-        input.setSingleLine(true)
-        input.setText(file.nameWithoutExtension)
-        input.setSelection(input.length())
-        input.hint = getString(R.string.rename_hint)
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(getString(R.string.rename))
-            .setView(input)
-            .setNegativeButton(getString(R.string.cancel), null)
-            .setPositiveButton(getString(R.string.save), null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val clean = input.text.toString().trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                if (clean.isNotEmpty()) {
-                    val ext = file.extension.ifEmpty { "txt" }
-                    val target = uniqueFile(clean + "." + ext)
-                    val renamed = try { file.renameTo(target) } catch (_: Exception) { false }
-                    val success = renamed || (target.exists() && !file.exists())
-                    if (success) {
-                        activeReader?.close()
-                        activeReader = FilePageReader(target)
-                        activeFile = target
-                        currentPageStart = prefs.getLong(progressKey(target), 0L).coerceIn(0L, target.length())
-                        currentPageNext = currentPageStart
-                        pageStarts.clear()
-                        restoreSavedPosition = actionOrigin == ActionOrigin.READER
-                        dialog.dismiss()
-                        showActions(actionOrigin)
-                    } else toast(getString(R.string.storage_error))
-                }
+        ui.renameDialog(file.nameWithoutExtension) { name ->
+            val clean = name.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            if (clean.isEmpty()) return@renameDialog false
+            run {
+                val ext = file.extension.ifEmpty { "txt" }
+                val target = uniqueFile(clean + "." + ext)
+                val renamed = try { file.renameTo(target) } catch (_: Exception) { false }
+                val success = renamed || (target.exists() && !file.exists())
+                if (success) {
+                    activeReader?.close()
+                    activeReader = FilePageReader(target)
+                    activeFile = target
+                    currentPageStart = prefs.getLong(progressKey(target), 0L).coerceIn(0L, target.length())
+                    currentPageNext = currentPageStart
+                    pageStarts.clear()
+                    restoreSavedPosition = actionOrigin == ActionOrigin.READER
+                    showActions(actionOrigin)
+                } else toast(getString(R.string.storage_error))
+                success
             }
-        }
-        dialog.show()
+        }.show()
     }
 
     private fun confirmDelete() {
         val file = activeFile ?: return
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.delete_confirm))
-            .setMessage(file.name)
-            .setNegativeButton(getString(R.string.cancel), null)
-            .setPositiveButton(getString(R.string.delete)) { _, _ ->
-                val deleted = try { file.delete() } catch (_: Exception) { false }
-                if (!deleted && file.exists()) toast(getString(R.string.storage_error)) else {
-                    prefs.edit().remove(progressKey(file)).remove(scrollRatioKey(file)).apply()
-                    activeFile = null
-                    showDirectory()
-                }
-            }.show()
+        ui.components.confirm(
+            title = getString(R.string.delete_confirm),
+            message = file.name,
+            confirmLabel = getString(R.string.delete),
+            cancelLabel = getString(R.string.cancel),
+            destructive = true,
+        ) {
+            val deleted = try { file.delete() } catch (_: Exception) { false }
+            if (!deleted && file.exists()) toast(getString(R.string.storage_error)) else {
+                prefs.edit().remove(progressKey(file)).remove(scrollRatioKey(file))
+                    .remove(viewportRatioKey(file)).remove(jumpKey(file)).apply()
+                activeFile = null
+                showDirectory()
+            }
+        }.show()
     }
 
     private fun launchImporter() {
@@ -1074,11 +1144,8 @@ class MainActivity : Activity() {
     }
 
     private fun openExternalDocument(uri: Uri) {
-        root.removeAllViews()
-        val page = pageColumn()
-        addHeader(page, getString(R.string.reading), externalName)
-        addBodyText(page, getString(R.string.import_to_notes), false)
-        mountPage(page)
+        val status = ui.components.status(MiniStatus.LOADING, externalName)
+        mountPage(ui.scrollPage(getString(R.string.reading), status))
         executor.execute {
             val temp = File(cacheDir, "opened_${System.currentTimeMillis()}.txt")
             val ok = copyUriToFile(uri, temp)
@@ -1148,7 +1215,8 @@ class MainActivity : Activity() {
                 ActionOrigin.DIRECTORY -> showDirectory()
                 ActionOrigin.READER -> {
                     restoreSavedPosition = true
-                    showReader()
+                    val jump = actionProgress?.takeIf { it.adjusted }?.let { ProgressJump(it.index, it.position) }
+                    showReader(jump)
                 }
                 ActionOrigin.EDITOR -> showEditor(editorDraft, editorCursor)
             }
@@ -1169,115 +1237,31 @@ class MainActivity : Activity() {
         }?.sortedBy { it.name.lowercase(Locale.getDefault()) } ?: emptyList()
     }
 
-    private fun documentRow(file: File): View {
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.VERTICAL
-        row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding(10.dp(), 2.dp(), 8.dp(), 2.dp())
-        stylePanel(row)
-        val title = label(file.nameWithoutExtension, 14f, true)
-        title.maxLines = 1
-        title.ellipsize = android.text.TextUtils.TruncateAt.END
-        row.addView(title, LinearLayout.LayoutParams(-1, 25.dp()))
-        val meta = label(".${file.extension.lowercase(Locale.US)}  ·  ${formatBytes(file.length())}", 10f, false)
-        row.addView(meta, LinearLayout.LayoutParams(-1, 18.dp()))
-        row.setOnClickListener {
+    private fun documentRow(file: File): View = ui.components.row(
+        title = displayTitle(file),
+        subtitle = ".${file.extension.lowercase(Locale.US)}  ·  ${formatBytes(file.length())}",
+        onLongClick = {
             activeExternal = false
             activeFile = file
-            activeReader?.close()
-            activeReader = FilePageReader(file)
-            currentPageStart = prefs.getLong(progressKey(file), 0L).coerceIn(0L, file.length())
-            restoreSavedPosition = true
-            pageStarts.clear()
-            showReader()
-        }
-        row.setOnLongClickListener {
-            activeExternal = false
-            activeFile = file
-            actionOrigin = ActionOrigin.DIRECTORY
             showActions(ActionOrigin.DIRECTORY)
             true
-        }
-        return row
-    }
-
-    private fun pageColumn(): LinearLayout {
-        val column = LinearLayout(this)
-        column.orientation = LinearLayout.VERTICAL
-        column.setPadding(8.dp(), 4.dp(), 8.dp(), 4.dp())
-        column.setBackgroundColor(if (darkMode) backgroundDark else backgroundLight)
-        return column
-    }
-
-    private fun addHeader(parent: LinearLayout, title: String, subtitle: String) {
-        val header = LinearLayout(this)
-        header.gravity = Gravity.CENTER_VERTICAL
-        val icon = ImageView(this)
-        icon.setImageResource(mini.read.R.drawable.icon)
-        icon.scaleType = ImageView.ScaleType.CENTER_CROP
-        header.addView(icon, LinearLayout.LayoutParams(30.dp(), 30.dp()).apply { rightMargin = 7.dp() })
-        val texts = LinearLayout(this)
-        texts.orientation = LinearLayout.VERTICAL
-        texts.gravity = Gravity.CENTER_VERTICAL
-        texts.addView(label(title, 18f, true), LinearLayout.LayoutParams(-1, 22.dp()))
-        texts.addView(label(subtitle, 9f, false), LinearLayout.LayoutParams(-1, 13.dp()))
-        header.addView(texts, LinearLayout.LayoutParams(0, 36.dp(), 1f))
-        parent.addView(header, LinearLayout.LayoutParams(-1, 38.dp()).apply { bottomMargin = 3.dp() })
-    }
-
-    private fun addBodyText(parent: ViewGroup, text: String, emphasis: Boolean): TextView {
-        val value = label(text, if (emphasis) 16f else 14f, emphasis)
-        value.setPadding(4.dp(), 14.dp(), 4.dp(), 14.dp())
-        parent.addView(value, ViewGroup.LayoutParams(-1, -2))
-        return value
-    }
-
-    private fun label(text: String, size: Float, bold: Boolean): TextView {
-        return TextView(this).apply {
-            this.text = text
-            setTextSize(size)
-            setTextColor(if (darkMode) textDark else textLight)
-            typeface = Typeface.create("sans", if (bold) Typeface.BOLD else Typeface.NORMAL)
-            gravity = Gravity.CENTER_VERTICAL
-        }
-    }
-
-    private fun actionButton(text: String): TextView {
-        return TextView(this).apply {
-            this.text = text
-            setTextSize(14f)
-            setTextColor(if (darkMode) textDark else textLight)
-            gravity = Gravity.CENTER
-            isClickable = true
-            isFocusable = true
-            stylePanel(this)
-            setPadding(12.dp(), 4.dp(), 12.dp(), 4.dp())
-        }
-    }
-
-    private fun stylePanel(view: View) {
-        val drawable = android.graphics.drawable.GradientDrawable()
-        drawable.cornerRadius = 6.dp().toFloat()
-        drawable.setColor(if (darkMode) panelDark else panelLight)
-        if (Build.VERSION.SDK_INT >= 21) {
-            val mask = android.graphics.drawable.GradientDrawable()
-            mask.cornerRadius = 6.dp().toFloat()
-            mask.setColor(Color.WHITE)
-            view.background = android.graphics.drawable.RippleDrawable(
-                ColorStateList.valueOf(Color.argb(44, Color.red(accent), Color.green(accent), Color.blue(accent))),
-                drawable,
-                mask
-            )
-        } else {
-            view.background = drawable
-        }
+        },
+    ) {
+        activeExternal = false
+        activeFile = file
+        activeReader?.close()
+        activeReader = FilePageReader(file)
+        currentPageStart = prefs.getLong(progressKey(file), 0L).coerceIn(0L, file.length())
+        restoreSavedPosition = true
+        pageStarts.clear()
+        showReader()
     }
 
     private fun markdownStyle(text: String): SpannableStringBuilder {
         val output = SpannableStringBuilder()
         var inCodeBlock = false
-        val headingColor = if (darkMode) accent else Color.rgb(0, 111, 97)
-        val codeBackground = if (darkMode) Color.rgb(34, 45, 47) else Color.rgb(220, 230, 228)
+        val headingColor = colors.accent
+        val codeBackground = ArgbEvaluator().evaluate(0.1f, colors.background, colors.outline) as Int
         val lines = text.split('\n')
 
         lines.forEachIndexed { index, rawLine ->
@@ -1383,7 +1367,7 @@ class MainActivity : Activity() {
 
     private fun mountPage(view: View) {
         root.removeAllViews()
-        view.setBackgroundColor(if (darkMode) backgroundDark else backgroundLight)
+        view.setBackgroundColor(colors.background)
         view.animate().cancel()
         view.alpha = 0.92f
         view.translationX = 8.dp().toFloat()
@@ -1396,37 +1380,36 @@ class MainActivity : Activity() {
             .start()
     }
 
+    @Suppress("DEPRECATION")
     private fun setSystemBarsHidden(hidden: Boolean) {
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(!hidden)
-            val controller = window.insetsController ?: return
+            val controller = window.decorView.windowInsetsController ?: return
+            val bars = WindowInsets.Type.systemBars()
             if (hidden) {
                 controller.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                controller.hide(bars)
             } else {
-                controller.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                controller.show(bars)
             }
         } else {
-            window.decorView.systemUiVisibility = if (hidden) {
-                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-            } else {
-                View.SYSTEM_UI_FLAG_VISIBLE
-            }
+            val appearance = if (darkMode) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                (if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+            val immersive = if (hidden) View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE else 0
+            window.decorView.systemUiVisibility = appearance or immersive
         }
     }
 
     private fun applySystemTheme() {
-        window.statusBarColor = if (darkMode) backgroundDark else backgroundLight
-        window.navigationBarColor = if (darkMode) Color.BLACK else backgroundLight
-        if (Build.VERSION.SDK_INT < 30) {
-            window.decorView.systemUiVisibility = if (darkMode) {
-                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-            } else if (immersiveReader) {
-                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-            } else {
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-            }
+        window.statusBarColor = colors.background
+        window.navigationBarColor = colors.background
+        if (Build.VERSION.SDK_INT >= 30) {
+            val lightBars = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.decorView.windowInsetsController?.setSystemBarsAppearance(if (darkMode) 0 else lightBars, lightBars)
+        } else {
+            setSystemBarsHidden(immersiveReader)
         }
     }
 
@@ -1460,8 +1443,12 @@ class MainActivity : Activity() {
 
     private fun progressKey(file: File): String = "progress:" + file.absolutePath
     private fun scrollRatioKey(file: File): String = "scroll-ratio:" + file.absolutePath
+    private fun viewportRatioKey(file: File): String = "viewport-ratio:" + file.absolutePath
+    private fun jumpKey(file: File): String = "jump-byte:" + file.absolutePath
+    private fun savedJumpByte(file: File): Long? = prefs.getLong(jumpKey(file), -1L).takeIf { it >= 0L }
 
-    private fun fontSizeSp(): Float = 13f + prefs.getInt("font_size", 4).coerceIn(0, 12) * 0.75f
+    private fun fontSizeSp(setting: Int = prefs.getInt("font_size", 4)): Float =
+        13f + setting.coerceIn(0, 12) * 0.75f
 
     private fun formatBytes(bytes: Long): String {
         return when {

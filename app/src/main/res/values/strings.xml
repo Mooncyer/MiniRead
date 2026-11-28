@@ -31,6 +31,7 @@
     <string name="import_success">已导入</string>
     <string name="font_label">阅读字号</string>
     <string name="crown_sensitivity">表冠灵敏度</string>
-    <string name="page_indicator">%1$d%%</string>
+    <string name="reading_progress">阅读进度</string>
+    <string name="reading_progress_value">%1$d%%┃%2$d/%3$d 字</string>
     <string name="no_documents">将文档放入 MiniRead 文件夹，或从设置导入。</string>
 </resources>

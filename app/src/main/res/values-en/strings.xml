@@ -31,6 +31,7 @@
     <string name="import_success">Imported</string>
     <string name="font_label">Reading text size</string>
     <string name="crown_sensitivity">Crown sensitivity</string>
-    <string name="page_indicator">%1$d%%</string>
+    <string name="reading_progress">Reading progress</string>
+    <string name="reading_progress_value">%1$d%%┃%2$d/%3$d chars</string>
     <string name="no_documents">Add files to MiniRead or import one in Settings.</string>
 </resources>

@@ -9,6 +9,8 @@
 
 本项目使用 Android Gradle Plugin 8.1.0、Kotlin Gradle Plugin 1.9.20。项目依赖在 `build.gradle` 中声明；如果使用离线环境，请先在联网环境完成依赖预取。
 
+MiniUI 0.1.0 来自项目作者提供的 Maven 分发包，对应 [MiniUI v0.1.0 源码](https://github.com/Mooncyer/MiniUI/tree/2d79bcd580399c71f4811c556660709e1014c091)，采用 AGPL-3.0 许可证。固定版本的 AAR、JAR、POM 和模块元数据位于 [`vendor/miniui/maven`](../vendor/miniui/maven)，仅从该仓库解析 `mini.ui`，无需在开发机上配置另一个本地仓库。
+
 ## 常用任务
 
 Debug 构建不依赖私有签名文件，适合 GitHub 克隆后的快速检查：
@@ -18,7 +20,7 @@ Debug 构建不依赖私有签名文件，适合 GitHub 克隆后的快速检查
 .\gradlew.bat assembleDebug
 ```
 
-Release 构建只有在本地存在并正确配置 `keystore.properties` 时才会继续：
+Release 构建只有在本地配置 PKCS#12 文件及其凭据后才会继续：
 
 ```powershell
 .\gradlew.bat assembleRelease
@@ -40,7 +42,7 @@ APK 输出位置：
    Copy-Item keystore.properties.example keystore.properties
    ```
 
-3. 填写 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`。
+3. 将 `storeFile` 指向本地 `personal-android.p12`，填写 `storePassword` 和 `keyAlias`。如果私钥密码与密钥库密码相同，可以省略 `keyPassword`。也可以由本机的秘密管理工具注入 `MINIREAD_SIGNING_STORE_FILE`、`MINIREAD_SIGNING_STORE_PASSWORD`、`MINIREAD_SIGNING_KEY_ALIAS` 和可选的 `MINIREAD_SIGNING_KEY_PASSWORD`；设置环境变量路径后，不会混用旧的本地配置。
 4. 构建并校验：
 
    ```powershell
@@ -59,7 +61,15 @@ adb install -r .\app\build\outputs\apk\debug\app-debug.apk
 adb shell am start -n mini.read/.MainActivity
 ```
 
-Release 与 debug 的签名通常不同，不能直接覆盖安装。若设备已有不同证书签名的包，先确认阅读进度/文档备份，再卸载旧包或使用相同签名证书构建。
+手表已安装正式版时，可构建隔离的验证包。它使用 `mini.read.validation` 和 `/storage/emulated/0/MiniRead-validation/`，不会覆盖正式版、修改其偏好或使用原文档目录。只向验证目录放入公开或合成样例：
+
+```powershell
+.\gradlew.bat assembleValidation
+adb install -r .\app\build\outputs\apk\validation\app-validation.apk
+adb shell am start -n mini.read.validation/mini.read.MainActivity
+```
+
+安装前比较新旧 APK 的签名证书。签名不同的 APK 通常不能直接覆盖安装；不要为验证新包而卸载已有版本。卸载会清除应用私有数据，包括阅读进度。
 
 ## Release 检查清单
 
