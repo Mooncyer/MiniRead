@@ -1,0 +1,43 @@
+# Gradle
+.gradle/
+build/
+**/build/
+
+# Local signing and machine configuration
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+local.properties
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Local release bundles
+release/
+
+*.apk
+*.aab
+*.apks
+*.log
+
+# Local device captures and temporary regression files
+test/local/
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.xml
+!app/src/main/AndroidManifest.xml
+!app/src/main/res/**/*.xml
+!docs/**/*.xml
+
+# Keep source design assets and test fixtures explicitly tracked
+!assets/icon.png
+!app/src/main/res/**/*.png
+!test/fixtures/**/*.txt
+!test/fixtures/**/*.md

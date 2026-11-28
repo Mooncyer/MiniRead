@@ -21,6 +21,18 @@ internal class FilePageReader(private val file: File) {
         }
     }
 
+    /** UTF-16 offset for a known UTF-8 character boundary within the selected page. */
+    fun sourceOffset(pageStart: Long, byteOffset: Long): Int {
+        val count = (byteOffset - pageStart).coerceIn(0L, WINDOW_BYTES.toLong()).toInt()
+        if (count == 0) return 0
+        val bytes = ByteArray(count)
+        RandomAccessFile(file, "r").use { raf ->
+            raf.seek(pageStart)
+            raf.readFully(bytes)
+        }
+        return String(bytes, StandardCharsets.UTF_8).length
+    }
+
     /** Returns page starts through the page containing [offset], including that page. */
     fun pageStartsUntil(offset: Long): List<Long> {
         synchronized(file) {

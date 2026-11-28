@@ -5,10 +5,19 @@ import java.util.Properties
 
 def signingProperties = new Properties()
 def signingFile = rootProject.file('keystore.properties')
-def hasReleaseSigning = signingFile.isFile()
-if (hasReleaseSigning) {
+if (signingFile.isFile()) {
     signingFile.withInputStream { signingProperties.load(it) }
 }
+
+def envStore = providers.environmentVariable('MINIREAD_SIGNING_STORE_FILE').orNull
+// Treat an environment-supplied store as a separate configuration; never mix it with a legacy key.
+def releaseStorePath = envStore ?: signingProperties.getProperty('storeFile')
+def releaseStore = releaseStorePath ? rootProject.file(releaseStorePath) : null
+def releasePassword = envStore ? providers.environmentVariable('MINIREAD_SIGNING_STORE_PASSWORD').orNull : signingProperties.getProperty('storePassword')
+def releaseAlias = envStore ? providers.environmentVariable('MINIREAD_SIGNING_KEY_ALIAS').orNull : signingProperties.getProperty('keyAlias')
+def releaseKeyPassword = (envStore ? providers.environmentVariable('MINIREAD_SIGNING_KEY_PASSWORD').orNull : signingProperties.getProperty('keyPassword')) ?: releasePassword
+def isPkcs12 = releaseStore?.name?.toLowerCase(java.util.Locale.ROOT)?.with { endsWith('.p12') || endsWith('.pfx') } == true
+def hasReleaseSigning = isPkcs12 && releaseStore.isFile() && releasePassword && releaseAlias
 
 android {
     namespace 'mini.read'
@@ -16,10 +25,11 @@ android {
 
     defaultConfig {
         applicationId 'mini.read'
+        resValue 'string', 'library_directory', 'MiniRead'
         minSdk 23
         targetSdk 30
-        versionCode 2
-        versionName '0.0.2'
+        versionCode 3
+        versionName '0.1.0'
         testInstrumentationRunner 'android.test.InstrumentationTestRunner'
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }
     }
@@ -27,15 +37,22 @@ android {
     if (hasReleaseSigning) {
         signingConfigs {
             release {
-                storeFile rootProject.file(signingProperties['storeFile'])
-                storePassword signingProperties['storePassword']
-                keyAlias signingProperties['keyAlias']
-                keyPassword signingProperties['keyPassword']
+                storeType 'PKCS12'
+                storeFile releaseStore
+                storePassword releasePassword
+                keyAlias releaseAlias
+                keyPassword releaseKeyPassword
             }
         }
     }
 
     buildTypes {
+        // Device smoke tests must not touch an existing installation or its documents.
+        validation {
+            initWith debug
+            applicationIdSuffix '.validation'
+            resValue 'string', 'library_directory', 'MiniRead-validation'
+        }
         release {
             if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
@@ -54,13 +71,14 @@ android {
 }
 
 dependencies {
+    implementation 'mini.ui:miniui-view:0.1.0'
     testImplementation 'junit:junit:4.13.2'
 }
 
 tasks.register('verifyReleaseSigning') {
     doLast {
-        if (!signingFile.isFile()) {
-            throw new GradleException('Release signing is not configured. Copy keystore.properties.example to keystore.properties and set your local keystore values.')
+        if (!hasReleaseSigning) {
+            throw new GradleException('Release requires a PKCS#12 signing file, store password and key alias. Configure them locally using keystore.properties.example or MINIREAD_SIGNING_* environment variables.')
         }
     }
 }

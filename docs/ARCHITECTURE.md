@@ -2,9 +2,10 @@
 
 ## 模块边界
 
-当前应用规模较小，核心实现集中在 `app/src/main/java/mini/read/MainActivity.kt`，使用原生 Android View 和 Activity 管理页面及交互，避免引入额外运行时依赖。
+当前应用规模较小，核心实现集中在 `app/src/main/java/mini/read/MainActivity.kt`，使用原生 Android View 和 Activity 管理页面及交互，界面使用固定版本 MiniUI 组件。
 
 - **MainActivity**：管理目录、设置、阅读、文档操作等页面状态；处理系统文件打开、权限、主题、手势、Generic Motion 表冠事件及编辑保存。
+- **MiniReadUi**：将 MiniUI 的深浅主题、页容器、标题、文档行、按钮、滑块和确认框接入手表页面；编辑器和阅读文本仍是 Android 原生控件。分页、文件操作、手势和表冠分发仍由应用拥有。
 - **FilePageReader**：独立的随机访问文件读取器，按约 12 KiB UTF-8 窗口读取文本，优先在换行边界切页；打开断点时生成到目标页的页起点索引，后续按显式页起点读取。
 - **Markdown 渲染**：在当前窗口内将常见 Markdown 块/行内语法转换为 Android `Spannable`，不对整本文件构造 DOM 或一次性渲染。
 - **SwipeFrameLayout / SwipeEditText**：分别提供非编辑页面和编辑器上的横滑识别；Activity 级分发负责空白区域的横滑路由。
