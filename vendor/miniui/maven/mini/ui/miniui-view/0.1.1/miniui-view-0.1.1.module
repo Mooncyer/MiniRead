@@ -3,7 +3,7 @@
   "component": {
     "group": "mini.ui",
     "module": "miniui-view",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "attributes": {
       "org.gradle.status": "release"
     }
@@ -27,7 +27,7 @@
           "group": "mini.ui",
           "module": "miniui-tokens",
           "version": {
-            "requires": "0.1.0"
+            "requires": "0.1.1"
           }
         },
         {
@@ -40,13 +40,13 @@
       ],
       "files": [
         {
-          "name": "miniui-view-0.1.0.aar",
-          "url": "miniui-view-0.1.0.aar",
-          "size": 53657,
-          "sha512": "60a3843f7294ce3efb9c7e677c78fe27a91f0b14b2a4d01c89f293a2cd4c98d70f18b1e4241b17a0fb542304bb86072a504a29fff98751bc5eabdc99744aefdf",
-          "sha256": "3a435fda430c346fe2dc0c85a666b775edcf71e10efa20cbc1d86d61aafcaa61",
-          "sha1": "457110c7b8485bb466f049af88eb491cf57f3c0e",
-          "md5": "568b7e2fad416f71e84a92d4469fe0e5"
+          "name": "miniui-view-0.1.1.aar",
+          "url": "miniui-view-0.1.1.aar",
+          "size": 65081,
+          "sha512": "7e2deb501ce089fcbedfa8f957d4ec85ee9fd25637b14a71dcafa90b574194a9400ee9afbf6fea5ec302dde6f00ba279fa17995d6cb92dc5def17ec054ac95d7",
+          "sha256": "c1dd45b21e8576b2e84fa03aa5ca2e43f3f100317c75c23d58d22d1877de063e",
+          "sha1": "decfc8655cd575832a76e5c020f2d53d13bc9efd",
+          "md5": "af05714fabe73a08f9936a004cfc8701"
         }
       ]
     },
@@ -63,7 +63,7 @@
           "group": "mini.ui",
           "module": "miniui-tokens",
           "version": {
-            "requires": "0.1.0"
+            "requires": "0.1.1"
           }
         },
         {
@@ -76,13 +76,13 @@
       ],
       "files": [
         {
-          "name": "miniui-view-0.1.0.aar",
-          "url": "miniui-view-0.1.0.aar",
-          "size": 53657,
-          "sha512": "60a3843f7294ce3efb9c7e677c78fe27a91f0b14b2a4d01c89f293a2cd4c98d70f18b1e4241b17a0fb542304bb86072a504a29fff98751bc5eabdc99744aefdf",
-          "sha256": "3a435fda430c346fe2dc0c85a666b775edcf71e10efa20cbc1d86d61aafcaa61",
-          "sha1": "457110c7b8485bb466f049af88eb491cf57f3c0e",
-          "md5": "568b7e2fad416f71e84a92d4469fe0e5"
+          "name": "miniui-view-0.1.1.aar",
+          "url": "miniui-view-0.1.1.aar",
+          "size": 65081,
+          "sha512": "7e2deb501ce089fcbedfa8f957d4ec85ee9fd25637b14a71dcafa90b574194a9400ee9afbf6fea5ec302dde6f00ba279fa17995d6cb92dc5def17ec054ac95d7",
+          "sha256": "c1dd45b21e8576b2e84fa03aa5ca2e43f3f100317c75c23d58d22d1877de063e",
+          "sha1": "decfc8655cd575832a76e5c020f2d53d13bc9efd",
+          "md5": "af05714fabe73a08f9936a004cfc8701"
         }
       ]
     },
@@ -96,13 +96,13 @@
       },
       "files": [
         {
-          "name": "miniui-view-0.1.0-sources.jar",
-          "url": "miniui-view-0.1.0-sources.jar",
-          "size": 11232,
-          "sha512": "184d2b7448e102748e5be0bf9de76d3a0ab92b8e1c041ad14b35293cbbfab46452fc65bb2f30b56af54f2881a1425a0aa782912a1652b7567982c61ef37956be",
-          "sha256": "1b28f0fedf4684c1c15e3b23f900aa4065952ceb58a2b94fbb7ef5f969eacc0d",
-          "sha1": "334bd1f000d5e8e86ded995cb703c40081f45fe9",
-          "md5": "65d50ed6701334c43cef8a4e29876e63"
+          "name": "miniui-view-0.1.1-sources.jar",
+          "url": "miniui-view-0.1.1-sources.jar",
+          "size": 14836,
+          "sha512": "6360ef056c0ced0155d4cf513750f92e73458538ba47f6f8c2f3448ae31de1fc14aa1a103b11227c43550eb6735ce7ba3afeaf0e56654f081e4af2231b82d57a",
+          "sha256": "e08596aa89d08dcd8ea32549e8baa98a5d4979df7b58db71070054441d3fc663",
+          "sha1": "31453e44c317e4fa05fa5fed505c302609c95cdb",
+          "md5": "b01937a37ace0257a15f961d6ce46aaf"
         }
       ]
     }

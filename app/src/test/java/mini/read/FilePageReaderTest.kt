@@ -116,6 +116,48 @@ class FilePageReaderTest {
         }
     }
 
+    @Test
+    fun malformedContinuationRunDoesNotDegenerateToOneBytePages() {
+        val file = Files.createTempFile("miniread-invalid-utf8", ".txt").toFile()
+        try {
+            file.writeBytes(ByteArray(20_000) { 0x80.toByte() })
+            val reader = FilePageReader(file)
+            val page = reader.readPage(0L)
+            assertEquals(12 * 1024L, page.nextStart)
+            val page2 = reader.readPage(page.nextStart)
+            assertEquals(20_000L, page2.nextStart)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun sourceOffsetHandlesOutOfBoundsAndShrunkFilesSafely() {
+        withDocument("hello\nworld") { file ->
+            val reader = FilePageReader(file)
+            assertEquals(0, reader.sourceOffset(5L, 2L))
+            assertEquals(11, reader.sourceOffset(0L, 999L))
+        }
+    }
+
+    @Test
+    fun markdownFenceStatePersistsAcrossPageBoundaries() {
+        val content = buildString {
+            append("```kotlin\n")
+            repeat(500) { append("val line$it = \"**not bold**\"\n") }
+            append("```\n**after**")
+        }
+        withDocument(content) { file ->
+            val reader = FilePageReader(file)
+            val p1 = reader.readPage(0L, trackMarkdownFence = true)
+            assertEquals("```", p1.endFence)
+            val p2 = reader.readPageWithFence(p1.nextStart, p1.endFence)
+            assertEquals("```", p2.startFence)
+            assertEquals(reader.markdownFenceBefore(p1.nextStart), p2.startFence)
+            assertNull(p2.endFence)
+        }
+    }
+
     private fun readAfter(reader: FilePageReader, offset: Long): String {
         val output = StringBuilder()
         var cursor = offset

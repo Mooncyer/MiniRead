@@ -25,6 +25,7 @@ internal class Utf8CharacterIndex private constructor(
         if (target == start) return characters
 
         return RandomAccessFile(file, "r").use { input ->
+            if (input.length() != byteLength) throw java.io.IOException("File length changed while reading index")
             val scanner = Scanner(input, start, byteLength)
             while (scanner.position < target) {
                 scanner.advance()
@@ -47,6 +48,7 @@ internal class Utf8CharacterIndex private constructor(
         if (remaining == 0L) return start
 
         return RandomAccessFile(file, "r").use { input ->
+            if (input.length() != byteLength) throw java.io.IOException("File length changed while reading index")
             val scanner = Scanner(input, start, byteLength)
             while (remaining > 0) {
                 scanner.advance()

@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.text.TextUtils
 import android.view.ContextThemeWrapper
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -33,7 +34,9 @@ internal class MiniReadUi(context: Context, dark: Boolean) {
 
     fun header(title: CharSequence, maxLines: Int = 2): View =
         components.header(title).apply {
-            // MiniUI 0.1.0 does not expose title truncation on its header.
+            // MiniUI 0.1.1 still does not expose title truncation on its header.
+            val inset = if (widgetContext.resources.configuration.isScreenRound) 0 else dp(d.spaceMd)
+            setPaddingRelative(inset, 0, inset, 0)
             (this as? LinearLayout)?.let { row ->
                 (row.getChildAt(0) as? TextView)?.apply {
                     this.maxLines = maxLines
@@ -60,10 +63,12 @@ internal class MiniReadUi(context: Context, dark: Boolean) {
         })
     }
 
-    fun renameDialog(initialName: String, onSave: (String) -> Boolean): Dialog {
+    fun renameDialog(initialName: String, onSave: (String, done: (Boolean) -> Unit) -> Unit): Dialog {
         val context = widgetContext
         val title = context.getString(R.string.rename)
         val dialog = Dialog(context).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
+        val border = dp(1).coerceAtLeast(1)
+        var saving = false
         val input = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             setSingleLine(true)
@@ -78,25 +83,56 @@ internal class MiniReadUi(context: Context, dark: Boolean) {
         val body = column().apply {
             val inset = dp(d.spaceMd)
             setPadding(inset, dp(d.spaceXs), inset, dp(d.spaceSm))
-            addView(header(title), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(components.header(title).apply {
+                (this as? LinearLayout)?.let { row ->
+                    (row.getChildAt(0) as? TextView)?.apply {
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                    }
+                }
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addRow(this, input)
             addRow(this, components.button(context.getString(R.string.save)) {
-                if (onSave(input.text.toString())) dialog.dismiss()
+                if (saving) return@button
+                saving = true
+                onSave(input.text.toString()) { success ->
+                    saving = false
+                    if (success && dialog.isShowing) dialog.dismiss()
+                }
             })
             addRow(this, components.button(context.getString(R.string.cancel), MiniButtonStyle.SECONDARY) {
-                dialog.cancel()
+                if (!saving) dialog.cancel()
             })
         }
-        dialog.setTitle(title)
-        dialog.setContentView(scroll(body).apply {
+        val card = scroll(body).apply {
             background = GradientDrawable().apply {
-                setColor(c.surface)
+                setColor(c.background)
+                setStroke(border, c.outline)
                 cornerRadius = dp(d.radius).toFloat()
             }
-        })
+        }
+        // Mirror MiniUI 0.1.1 confirm() round-screen safe insets inside dialogs.
+        val outer = FrameLayout(context).apply {
+            val config = context.resources.configuration
+            val widthPx = context.resources.displayMetrics.widthPixels
+            val heightPx = context.resources.displayMetrics.heightPixels
+            val shortSide = minOf(widthPx, heightPx)
+            val horizontal = if (config.isScreenRound) {
+                maxOf(dp(d.pageMargin), (shortSide * (d.roundHorizontalPercent / 100f)).roundToInt())
+            } else dp(d.pageMargin)
+            val vertical = if (config.isScreenRound) {
+                maxOf(dp(d.spaceXs), (shortSide * (d.roundVerticalPercent / 100f)).roundToInt())
+            } else dp(d.spaceXs)
+            setPadding(horizontal, vertical, horizontal, vertical)
+            addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
+        }
+        dialog.setTitle(title)
+        dialog.setContentView(outer)
         dialog.setCanceledOnTouchOutside(false)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.CENTER)
+            setLayout(MATCH_PARENT, WRAP_CONTENT)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
         return dialog

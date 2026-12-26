@@ -3,7 +3,7 @@
   "component": {
     "group": "mini.ui",
     "module": "miniui-tokens",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "attributes": {
       "org.gradle.status": "release"
     }
@@ -36,13 +36,13 @@
       ],
       "files": [
         {
-          "name": "miniui-tokens-0.1.0.jar",
-          "url": "miniui-tokens-0.1.0.jar",
-          "size": 18590,
-          "sha512": "12b823c96dd5b921ebd3afff99c80c21a5e0037528eacfe2064a3445d01ebef2ceaf7bf42dfa74755ce0980853b45288449caa8bfbdd22aa1a715fe5378e8271",
-          "sha256": "bf1746bb44452cedd7669e3840226a83907d6206b4afff1351226169554a19ff",
-          "sha1": "12189a1cc320a0d1dae973c15222d5c641eca7dc",
-          "md5": "fbd6e5ba4ec308b8465adcf1b487beda"
+          "name": "miniui-tokens-0.1.1.jar",
+          "url": "miniui-tokens-0.1.1.jar",
+          "size": 20097,
+          "sha512": "58627a84d4974b36879f6e9392dc5f8115ecd59d197d42dac2411e0e03d79ba780dd72e48d3fa88e2197d0e38b77d515479dddc49a1553860dd662005c6c3469",
+          "sha256": "74e815321a7059686c7fac3def1f15a5b5adb1f0250a8689d401e8423603916c",
+          "sha1": "b72912f955bb4d0aedd179adf59484a380bf0089",
+          "md5": "d383c89fb2183f425287bde2616fd011"
         }
       ]
     },
@@ -68,13 +68,13 @@
       ],
       "files": [
         {
-          "name": "miniui-tokens-0.1.0.jar",
-          "url": "miniui-tokens-0.1.0.jar",
-          "size": 18590,
-          "sha512": "12b823c96dd5b921ebd3afff99c80c21a5e0037528eacfe2064a3445d01ebef2ceaf7bf42dfa74755ce0980853b45288449caa8bfbdd22aa1a715fe5378e8271",
-          "sha256": "bf1746bb44452cedd7669e3840226a83907d6206b4afff1351226169554a19ff",
-          "sha1": "12189a1cc320a0d1dae973c15222d5c641eca7dc",
-          "md5": "fbd6e5ba4ec308b8465adcf1b487beda"
+          "name": "miniui-tokens-0.1.1.jar",
+          "url": "miniui-tokens-0.1.1.jar",
+          "size": 20097,
+          "sha512": "58627a84d4974b36879f6e9392dc5f8115ecd59d197d42dac2411e0e03d79ba780dd72e48d3fa88e2197d0e38b77d515479dddc49a1553860dd662005c6c3469",
+          "sha256": "74e815321a7059686c7fac3def1f15a5b5adb1f0250a8689d401e8423603916c",
+          "sha1": "b72912f955bb4d0aedd179adf59484a380bf0089",
+          "md5": "d383c89fb2183f425287bde2616fd011"
         }
       ]
     },
@@ -88,13 +88,13 @@
       },
       "files": [
         {
-          "name": "miniui-tokens-0.1.0-sources.jar",
-          "url": "miniui-tokens-0.1.0-sources.jar",
-          "size": 2852,
-          "sha512": "55b6725e09a258b1c9e17fd3bd6273354c18fd7a4b6af4edb39702fe67ebd056c393b8250fa8acd8c274cdb0ed68149513c7140ee505abeb55cba3ad26f9ae1f",
-          "sha256": "be10fbeed547555680f1935a4ea7f3d436ec9e62de8ad095bb52c5d5800b68cd",
-          "sha1": "b94f6e9beda056f65d8625fd15b15c06edd13453",
-          "md5": "d5761bbc5107bf3b2ccd1a1645d7b426"
+          "name": "miniui-tokens-0.1.1-sources.jar",
+          "url": "miniui-tokens-0.1.1-sources.jar",
+          "size": 3368,
+          "sha512": "19377e1c2dbf7f1913d23c9a3610ec4a29d4cc68bc8412ed0bea94e6b6c0b4f4873552f3efad2c336e19c8a19bf34807c583320fd58248f1b9e4906d6d881f38",
+          "sha256": "10dcf90dd4e7ea30b14bf0a8eea4344cd71d9e6eb7a35266824acc296946f992",
+          "sha1": "df0bc903a1de80431d87db23fe3eee8190b47aaf",
+          "md5": "84db69819ae017d419662c91aeff7c94"
         }
       ]
     }

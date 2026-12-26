@@ -108,6 +108,24 @@ class Utf8CharacterIndexTest {
         }
     }
 
+    @Test
+    fun lookupFailsCleanlyIfFileLengthChanges() = withDocument("中文测试".repeat(50).toByteArray(Charsets.UTF_8)) { file ->
+        val index = Utf8CharacterIndex.build(file)
+        file.writeBytes("short".toByteArray(Charsets.UTF_8))
+        try {
+            index.characterAtByte(100L)
+            fail("Expected IOException when file shrank after indexing")
+        } catch (_: java.io.IOException) {
+            // Expected
+        }
+        try {
+            index.byteAtCharacter(50L)
+            fail("Expected IOException when file shrank after indexing")
+        } catch (_: java.io.IOException) {
+            // Expected
+        }
+    }
+
     private fun assertWidths(bytes: ByteArray, widths: IntArray) {
         withDocument(bytes) { file ->
             val index = Utf8CharacterIndex.build(file)

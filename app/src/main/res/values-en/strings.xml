@@ -34,4 +34,6 @@
     <string name="reading_progress">Reading progress</string>
     <string name="reading_progress_value">%1$d%%┃%2$d/%3$d chars</string>
     <string name="no_documents">Add files to MiniRead or import one in Settings.</string>
+    <string name="new_document_default_name">New note</string>
+    <string name="link_open_error">No app available to open link</string>
 </resources>

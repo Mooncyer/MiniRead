@@ -3,7 +3,7 @@ package mini.read
 import android.Manifest
 import android.animation.ArgbEvaluator
 import android.app.Activity
-import android.content.Context
+import android.app.Dialog
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
@@ -15,24 +15,17 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.text.InputType
-import android.text.SpannableStringBuilder
 import android.text.Editable
+import android.text.InputType
+import android.text.TextUtils
 import android.text.TextWatcher
-import android.text.Spanned
-import android.text.style.BackgroundColorSpan
-import android.text.style.ForegroundColorSpan
-import android.text.style.RelativeSizeSpan
-import android.text.style.StrikethroughSpan
-import android.text.style.StyleSpan
-import android.text.style.TypefaceSpan
-import android.text.style.URLSpan
 import android.text.method.LinkMovementMethod
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.WindowInsets
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -53,9 +46,13 @@ import java.util.concurrent.Future
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private data class DirectoryEntry(val file: File, val length: Long)
 private data class LoadedWindow(
-    val currentStart: Long, val starts: List<Long>, val pages: List<Page>,
-    val jumpByte: Long?, val jumpSourceOffset: Int?,
+    val currentStart: Long,
+    val starts: List<Long>,
+    val pages: List<Page>,
+    val jumpByte: Long?,
+    val jumpSourceOffset: Int?,
 )
 private data class ReaderAnchor(val pageStart: Long, val charactersIntoPage: Int, val exactByte: Long?, val atEnd: Boolean)
 private data class ProgressJump(val index: Utf8CharacterIndex, val character: Long)
@@ -70,10 +67,13 @@ class MainActivity : Activity() {
     private enum class Screen { DIRECTORY, SETTINGS, READER, ACTIONS }
     private enum class ActionOrigin { DIRECTORY, READER, EDITOR }
 
-    private lateinit var root: SwipeFrameLayout
+    private lateinit var root: FrameLayout
     private lateinit var prefs: SharedPreferences
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val saveProgressRunnable = Runnable { persistProgressNow() }
+    private var progressSaveScheduled = false
+
     private var screen = Screen.DIRECTORY
     private var actionOrigin = ActionOrigin.READER
     private var readerGeneration = 0L
@@ -86,7 +86,6 @@ class MainActivity : Activity() {
     private var externalTemp: File? = null
     private var readerScroll: ScrollView? = null
     private var editorScroll: ScrollView? = null
-    private var readerText: TextView? = null
     private var readerPageColumn: LinearLayout? = null
     private var loadedPages = mutableListOf<Page>()
     private var characterIndex: CachedCharacterIndex? = null
@@ -103,21 +102,24 @@ class MainActivity : Activity() {
     private var fileOperationRunning = false
     private var programmaticPageChange = false
     private var awaitingStorageSettings = false
+    private var refreshDirectoryOnResume = false
     private var immersiveReader = false
+    private var activeDialog: Dialog? = null
+
     private var activityDownX = 0f
     private var activityDownY = 0f
     private var activityTrackingSwipe = false
     private var activitySwipeHandled = false
     private var activitySwipeEligible = false
     private var activityDownGeneration = 0L
-    private var readerTouchDownX = 0f
-    private var readerTouchDownY = 0f
+
     private var editorDraft = ""
     private var editorCursor = 0
-    private var restoreSavedPosition = false
+    private var editorSavedScrollY = 0
 
     private val storageRequestCode = 41
     private val importRequestCode = 42
+    private val draftMaxBytes = 4_000_000L
 
     private lateinit var ui: MiniReadUi
     private val colors get() = ui.tokens.colors
@@ -125,43 +127,152 @@ class MainActivity : Activity() {
     private val rootDirectory: File
         get() = File(Environment.getExternalStorageDirectory(), getString(R.string.library_directory))
 
+    private val draftCacheFile: File
+        get() = File(cacheDir, "editor_draft.tmp")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("miniread", MODE_PRIVATE)
         darkMode = prefs.getBoolean("dark_mode", true)
         ui = MiniReadUi(this, darkMode)
-        root = SwipeFrameLayout(this) { direction ->
-            if (direction > 0) navigateBack() else navigateForward()
-        }
+        root = FrameLayout(this)
         root.setBackgroundColor(colors.background)
         setContentView(root)
         applySystemTheme()
+
+        if (savedInstanceState != null && restoreInstanceState(savedInstanceState)) {
+            return
+        }
+        cleanupOrphanedTempFiles()
         handleIntent(intent)
         ensureStorageAndShowDirectory()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        flushProgressSave()
+        outState.putString("screen", screen.name)
+        outState.putString("action_origin", actionOrigin.name)
+        outState.putBoolean("editor_mode", editorMode)
+        outState.putBoolean("active_external", activeExternal)
+        outState.putString("external_source", externalSource?.toString())
+        outState.putString("external_name", externalName)
+        outState.putString("external_temp", externalTemp?.absolutePath)
+        outState.putString("active_file", activeFile?.absolutePath)
+        outState.putLong("current_page_start", currentPageStart)
+        outState.putBoolean("awaiting_storage_settings", awaitingStorageSettings)
+        if (editorMode) {
+            val content = editor?.text?.toString() ?: editorDraft
+            val cursor = editor?.selectionStart?.coerceAtLeast(0) ?: editorCursor
+            val scrollY = editorScroll?.scrollY ?: editorSavedScrollY
+            outState.putInt("editor_cursor", cursor)
+            outState.putInt("editor_scroll_y", scrollY)
+            // Keep large unsaved drafts out of the Binder transaction (1 MB limit).
+            val persisted = runCatching {
+                val bytes = content.toByteArray(Charsets.UTF_8)
+                if (bytes.size <= draftMaxBytes) {
+                    draftCacheFile.writeBytes(bytes)
+                    true
+                } else false
+            }.getOrDefault(false)
+            outState.putBoolean("has_editor_draft", persisted)
+        } else {
+            outState.putBoolean("has_editor_draft", false)
+        }
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun restoreInstanceState(state: Bundle): Boolean {
+        awaitingStorageSettings = state.getBoolean("awaiting_storage_settings", false)
+        activeExternal = state.getBoolean("active_external", false)
+        externalSource = state.getString("external_source")?.let { Uri.parse(it) }
+        externalName = state.getString("external_name") ?: "document.txt"
+        externalTemp = state.getString("external_temp")?.let(::File)?.takeIf { it.isFile }
+        val filePath = state.getString("active_file")
+        val restoredFile = filePath?.let(::File)?.takeIf { it.isFile }
+        currentPageStart = state.getLong("current_page_start", 0L)
+        editorMode = state.getBoolean("editor_mode", false)
+        actionOrigin = state.getString("action_origin")?.let {
+            runCatching { ActionOrigin.valueOf(it) }.getOrNull()
+        } ?: ActionOrigin.READER
+        val restoredScreen = state.getString("screen")?.let {
+            runCatching { Screen.valueOf(it) }.getOrNull()
+        } ?: Screen.DIRECTORY
+
+        if (restoredFile != null) {
+            activeFile = restoredFile
+            activeReader = FilePageReader(restoredFile)
+        } else {
+            activeExternal = false
+            editorMode = false
+        }
+
+        if (editorMode && restoredFile != null && state.getBoolean("has_editor_draft", false)) {
+            val content = runCatching {
+                if (draftCacheFile.isFile) draftCacheFile.readText(Charsets.UTF_8) else ""
+            }.getOrDefault("")
+            editorDraft = content
+            editorCursor = state.getInt("editor_cursor", content.length).coerceIn(0, content.length)
+            editorSavedScrollY = state.getInt("editor_scroll_y", 0)
+        } else if (editorMode) {
+            editorMode = false
+        }
+
+        when {
+            awaitingStorageSettings -> showPermissionMessage()
+            restoredScreen == Screen.SETTINGS -> showSettings()
+            restoredScreen == Screen.ACTIONS && activeFile != null -> showActions(actionOrigin)
+            restoredScreen == Screen.READER && activeFile != null -> {
+                if (editorMode) showEditor(editorDraft, editorCursor, editorSavedScrollY) else showReader()
+            }
+            else -> ensureStorageAndShowDirectory()
+        }
+        return true
+    }
+
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        if (intent != null) handleIntent(intent)
+        if (intent != null) {
+            setIntent(intent)
+            handleIntent(intent)
+        }
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(saveProgressRunnable)
+        progressSaveScheduled = false
         clearActionProgress()
+        dismissActiveDialog()
         executor.shutdownNow()
-        activeReader?.close()
+        if (isFinishing) {
+            deleteExternalTemp()
+            deleteDraftCache()
+        }
         super.onDestroy()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (screen == Screen.DIRECTORY && !activeExternal) refreshDirectoryOnResume = true
     }
 
     override fun onResume() {
         super.onResume()
         if (awaitingStorageSettings) {
             awaitingStorageSettings = false
-            if (Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()) {
-                rootDirectory.mkdirs()
-                if (!activeExternal) showDirectory()
+            refreshDirectoryOnResume = false
+            if (hasLibraryAccess()) {
+                if (!activeExternal) {
+                    ensureDirectoryAsync()
+                    showDirectory()
+                }
             } else if (!activeExternal) {
                 showPermissionMessage()
             }
+        } else if (refreshDirectoryOnResume && screen == Screen.DIRECTORY &&
+            !fileOperationRunning && !activeExternal && hasLibraryAccess()
+        ) {
+            refreshDirectoryOnResume = false
+            showDirectory()
         }
     }
 
@@ -172,9 +283,10 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
-        saveProgress()
+        flushProgressSave()
     }
 
+    @Suppress("DEPRECATION")
     override fun onBackPressed() {
         navigateBack()
     }
@@ -188,7 +300,10 @@ class MainActivity : Activity() {
                 activityDownGeneration = readerGeneration
                 activityTrackingSwipe = false
                 activitySwipeHandled = false
-                activitySwipeEligible = editorMode || !isTouchOnInteractiveView(root, event.rawX, event.rawY)
+                activitySwipeEligible = when {
+                    editorMode && screen == Screen.READER -> editor?.hasSelection() != true
+                    else -> !isTouchOnInteractiveView(root, event.rawX, event.rawY)
+                }
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!activitySwipeHandled && activitySwipeEligible) {
@@ -217,17 +332,8 @@ class MainActivity : Activity() {
                     if (abs(dx) > minRelease) routeHorizontalSwipe(if (dx > 0f) 1 else -1)
                     return true
                 }
-                if (editorMode && screen == Screen.READER) {
-                    val dx = event.x - activityDownX
-                    val dy = event.y - activityDownY
-                    if (abs(dx) > 52.dp() && abs(dx) > abs(dy) * 1.1f) {
-                        routeHorizontalSwipe(if (dx > 0f) 1 else -1)
-                        return true
-                    }
-                }
-                if (screen == Screen.READER && !editorMode &&
-                    activityDownGeneration == readerGeneration) {
-                    saveProgress()
+                if (screen == Screen.READER && !editorMode && activityDownGeneration == readerGeneration) {
+                    flushProgressSave()
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -242,6 +348,7 @@ class MainActivity : Activity() {
     }
 
     private fun isTouchOnInteractiveView(view: View, rawX: Float, rawY: Float): Boolean {
+        if (view.visibility != View.VISIBLE) return false
         val location = IntArray(2)
         view.getLocationOnScreen(location)
         val inside = rawX >= location[0] && rawX < location[0] + view.width &&
@@ -331,7 +438,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == storageRequestCode) {
             if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
-                rootDirectory.mkdirs()
+                ensureDirectoryAsync()
                 showDirectory()
             } else {
                 showPermissionMessage()
@@ -339,15 +446,13 @@ class MainActivity : Activity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == importRequestCode && resultCode == RESULT_OK && data?.data != null) {
             val uri = data.data!!
             try {
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                )
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: Exception) {
                 // A one-shot grant is sufficient for this copy operation.
             }
@@ -357,26 +462,46 @@ class MainActivity : Activity() {
 
     private fun handleIntent(incoming: Intent) {
         if (incoming.action == Intent.ACTION_VIEW && incoming.data != null) {
+            val uri = incoming.data!!
             activeExternal = true
-            externalSource = incoming.data
-            externalName = queryDisplayName(incoming.data!!) ?: "document.txt"
-            openExternalDocument(incoming.data!!)
+            externalSource = uri
+            externalName = DocumentFiles.sanitizeFileName(queryDisplayName(uri), "document.txt")
+            openExternalDocument(uri)
+        }
+    }
+
+    private fun hasLibraryAccess(): Boolean {
+        if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager()
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun ensureDirectoryAsync() {
+        val dir = rootDirectory
+        executor.execute { runCatching { if (!dir.exists()) dir.mkdirs() } }
+    }
+
+    private fun launchAllFilesAccessSettings(): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return false
+        awaitingStorageSettings = true
+        return try {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")),
+            )
+            true
+        } catch (_: Exception) {
+            awaitingStorageSettings = false
+            false
         }
     }
 
     private fun ensureStorageAndShowDirectory() {
         if (activeExternal) return
         if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
-            awaitingStorageSettings = true
-            try {
-                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
-            } catch (_: Exception) {
-                awaitingStorageSettings = false
-                showPermissionMessage()
-            }
+            if (!launchAllFilesAccessSettings()) showPermissionMessage()
             return
         }
-        if (Build.VERSION.SDK_INT <= 28) {
+        if (Build.VERSION.SDK_INT <= 29) {
             val missing = arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
                 .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
             if (missing.isNotEmpty()) {
@@ -384,29 +509,13 @@ class MainActivity : Activity() {
                 return
             }
         }
-        if (!rootDirectory.exists() && !rootDirectory.mkdirs()) {
-            if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
-                try {
-                    startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
-                } catch (_: Exception) {
-                    showPermissionMessage()
-                }
-            } else {
-                showPermissionMessage()
-            }
-        }
-        if (activeExternal && externalTemp == null) return
         showDirectory()
     }
 
     private fun showPermissionMessage() {
         val open = ui.components.button(getString(R.string.settings)) {
             if (Build.VERSION.SDK_INT >= 30) {
-                awaitingStorageSettings = true
-                try {
-                    startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
-                } catch (_: Exception) {
-                    awaitingStorageSettings = false
+                if (!launchAllFilesAccessSettings()) {
                     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
                 }
             } else {
@@ -418,26 +527,30 @@ class MainActivity : Activity() {
     }
 
     private fun showDirectory() {
+        flushProgressSave()
         clearActionProgress()
         characterIndex = null
         readerJumpByte = null
         screen = Screen.DIRECTORY
         actionOrigin = ActionOrigin.DIRECTORY
-        readerGeneration++
+        val generation = ++readerGeneration
         loading = false
-        activeReader?.close()
         activeReader = null
         activeFile = null
         readerScroll = null
-        readerText = null
         editorScroll = null
+        editor = null
         immersiveReader = false
         setSystemBarsHidden(false)
         editorMode = false
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val page = ui.components.page()
-        val toolbar = LinearLayout(ui.widgetContext).apply { gravity = Gravity.CENTER_VERTICAL }
+        val inset = if (resources.configuration.isScreenRound) 0 else ui.tokens.dimensions.spaceMd.dp()
+        val toolbar = LinearLayout(ui.widgetContext).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(inset, 0, inset, 0)
+        }
         val title = TextView(ui.widgetContext).apply {
             text = getString(R.string.app_name)
             textSize = 20f
@@ -446,7 +559,7 @@ class MainActivity : Activity() {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             minimumHeight = ui.tokens.dimensions.touchMin.dp()
             maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            ellipsize = TextUtils.TruncateAt.END
             contentDescription = getString(R.string.exit_app)
             isFocusable = true
             setOnClickListener { finish() }
@@ -462,19 +575,46 @@ class MainActivity : Activity() {
         ui.addRow(page, toolbar)
 
         val list = ui.column()
-        val files = libraryFiles()
-        if (files.isEmpty()) {
-            ui.addRow(list, ui.components.status(
-                MiniStatus.EMPTY, getString(R.string.empty), getString(R.string.no_documents),
-            ))
-        } else {
-            files.forEach { file -> ui.addRow(list, documentRow(file)) }
-        }
         page.addView(ui.scroll(list), LinearLayout.LayoutParams(-1, 0, 1f))
         mountPage(page)
+
+        val dir = rootDirectory
+        executor.execute {
+            val result = runCatching {
+                if (!dir.exists()) dir.mkdirs()
+                dir.listFiles { file ->
+                    file.isFile && DocumentFiles.isSupportedDocumentName(file.name)
+                }?.sortedBy { it.name.lowercase(Locale.getDefault()) }
+                    ?.map { DirectoryEntry(it, it.length()) }
+                    ?: emptyList()
+            }
+            mainHandler.post {
+                if (isDestroyed || isFinishing || generation != readerGeneration || screen != Screen.DIRECTORY) {
+                    return@post
+                }
+                val entries = result.getOrNull()
+                if (entries == null) {
+                    if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
+                        if (!launchAllFilesAccessSettings()) showPermissionMessage()
+                    } else {
+                        ui.addRow(list, ui.components.status(MiniStatus.ERROR, getString(R.string.storage_error)))
+                    }
+                    return@post
+                }
+                list.removeAllViews()
+                if (entries.isEmpty()) {
+                    ui.addRow(list, ui.components.status(
+                        MiniStatus.EMPTY, getString(R.string.empty), getString(R.string.no_documents),
+                    ))
+                } else {
+                    entries.forEach { entry -> ui.addRow(list, documentRow(entry)) }
+                }
+            }
+        }
     }
 
     private fun showSettings(scrollY: Int = 0) {
+        flushProgressSave()
         screen = Screen.SETTINGS
         immersiveReader = false
         setSystemBarsHidden(false)
@@ -510,6 +650,15 @@ class MainActivity : Activity() {
     private fun setDarkMode(value: Boolean) {
         if (darkMode == value) return
         val settingsScrollY = if (screen == Screen.SETTINGS) findScrollView(root)?.scrollY ?: 0 else 0
+        if (editorMode) {
+            editor?.let {
+                editorDraft = it.text?.toString().orEmpty()
+                editorCursor = it.selectionStart.coerceAtLeast(0)
+            }
+            editorSavedScrollY = editorScroll?.scrollY ?: 0
+            editor = null
+            editorScroll = null
+        }
         darkMode = value
         prefs.edit().putBoolean("dark_mode", value).apply()
         ui = MiniReadUi(this, value)
@@ -526,9 +675,13 @@ class MainActivity : Activity() {
     private fun showReader(jump: ProgressJump? = null, resume: Boolean = true) {
         clearActionProgress()
         if (editorMode) {
-            val value = editor?.text?.toString() ?: editorDraft
-            val cursor = editor?.selectionStart?.coerceAtLeast(0) ?: editorCursor
-            showEditor(value, cursor)
+            val existingScroll = editorScroll
+            val existingEditor = editor
+            if (existingScroll != null && existingEditor != null) {
+                remountEditor(existingScroll, existingEditor)
+            } else {
+                showEditor(editorDraft, editorCursor, editorSavedScrollY)
+            }
             return
         }
         if (activeFile == null || activeReader == null) {
@@ -556,14 +709,15 @@ class MainActivity : Activity() {
             val range = (column.height - scroll.height).coerceAtLeast(0)
             if (scrollY > oldScrollY && scrollY >= range - 120.dp()) loadNextPageIfNeeded()
             if (scrollY <= 120.dp() && scrollY < oldScrollY) loadPreviousPageIfNeeded()
-            saveProgress()
+            scheduleProgressSave()
         }
         scroll.setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) saveProgress()
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                flushProgressSave()
+            }
             false
         }
         readerScroll = scroll
-        readerText = null
         loadedPages.clear()
         scroll.addView(column, ViewGroup.LayoutParams(-1, -2))
         mountPage(scroll)
@@ -573,7 +727,7 @@ class MainActivity : Activity() {
     private fun showActions(origin: ActionOrigin? = null) {
         clearActionProgress()
         val fromReader = screen == Screen.READER && !editorMode && origin != ActionOrigin.DIRECTORY
-        if (fromReader) saveProgress()
+        if (fromReader) flushProgressSave()
         val anchor = if (fromReader) captureReaderAnchor() else null
         if (origin != null) {
             actionOrigin = origin
@@ -587,6 +741,7 @@ class MainActivity : Activity() {
                 editorDraft = it.text?.toString().orEmpty()
                 editorCursor = it.selectionStart.coerceAtLeast(0)
             }
+            editorSavedScrollY = editorScroll?.scrollY ?: editorSavedScrollY
             (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(root.windowToken, 0)
         }
         screen = Screen.ACTIONS
@@ -624,8 +779,10 @@ class MainActivity : Activity() {
         val scroll = readerScroll
         val column = readerPageColumn
         if (scroll == null || column == null) return ReaderAnchor(currentPageStart, 0, exact, false)
-        val index = loadedPages.indices.firstOrNull { column.getChildAt(it).bottom > scroll.scrollY }
-            ?: loadedPages.lastIndex
+        val index = loadedPages.indices.firstOrNull { i ->
+            val child = column.getChildAt(i)
+            child != null && child.bottom > scroll.scrollY
+        } ?: loadedPages.lastIndex
         val page = loadedPages.getOrNull(index) ?: return ReaderAnchor(currentPageStart, 0, exact, false)
         val view = column.getChildAt(index) as? TextView
         val layout = view?.layout
@@ -640,28 +797,31 @@ class MainActivity : Activity() {
     }
 
     private fun prepareActionProgress(file: File, anchor: ReaderAnchor?, slot: FrameLayout) {
-        val length = file.length()
-        if (length <= ReadingProgress.MIN_CHARACTERS) return
-        val modified = file.lastModified()
         val generation = readerGeneration
-        val cached = characterIndex?.takeIf { it.file == file && it.modified == modified && it.index.byteLength == length }
         val snapshot = anchor ?: ReaderAnchor(currentPageStart, 0, savedJumpByte(file), false)
+        val cached = characterIndex
         progressTask = executor.submit {
             val result = runCatching {
-                val index = cached?.index ?: Utf8CharacterIndex.build(file)
+                val length = file.length()
+                if (length <= ReadingProgress.MIN_CHARACTERS) return@runCatching null
+                val modified = file.lastModified()
+                val reusable = cached?.takeIf { it.file == file && it.modified == modified && it.index.byteLength == length }
+                val index = reusable?.index ?: Utf8CharacterIndex.build(file)
                 val position = when {
                     index.totalCharacters <= ReadingProgress.MIN_CHARACTERS -> 0L
                     snapshot.exactByte != null -> index.characterAtByte(snapshot.exactByte)
                     snapshot.atEnd -> index.totalCharacters
                     else -> index.characterAtByte(snapshot.pageStart) + snapshot.charactersIntoPage
                 }
-                index to position.coerceIn(0L, index.totalCharacters)
+                Triple(index, position.coerceIn(0L, index.totalCharacters), modified)
             }
             mainHandler.post {
-                if (isDestroyed || generation != readerGeneration || screen != Screen.ACTIONS ||
-                    actionOrigin != ActionOrigin.READER || activeFile != file || !slot.isAttachedToWindow) return@post
+                if (isDestroyed || isFinishing || generation != readerGeneration || screen != Screen.ACTIONS ||
+                    actionOrigin != ActionOrigin.READER || activeFile != file || !slot.isAttachedToWindow
+                ) return@post
                 progressTask = null
-                val (index, position) = result.getOrNull() ?: return@post
+                val payload = result.getOrNull() ?: return@post
+                val (index, position, modified) = payload
                 characterIndex = CachedCharacterIndex(file, modified, index)
                 if (index.totalCharacters <= ReadingProgress.MIN_CHARACTERS) return@post
                 val body = ui.column().apply {
@@ -692,38 +852,69 @@ class MainActivity : Activity() {
 
     private fun renderActionProgress(progress: ActionProgress) {
         val total = progress.index.totalCharacters
-        progress.value.text = getString(R.string.reading_progress_value,
-            ReadingProgress.percent(progress.position, total), progress.position, total)
+        progress.value.text = getString(
+            R.string.reading_progress_value,
+            ReadingProgress.percent(progress.position, total),
+            progress.position,
+            total,
+        )
     }
 
     private fun beginEditing() {
         val file = activeFile ?: return
         if (fileOperationRunning) return
-        if (file.length() > 4_000_000L) {
-            toast(getString(R.string.edit_too_large))
-            return
-        }
         fileOperationRunning = true
         val generation = readerGeneration
         executor.execute {
+            val length = file.length()
+            if (length > draftMaxBytes) {
+                mainHandler.post {
+                    fileOperationRunning = false
+                    if (isDestroyed || isFinishing || generation != readerGeneration || activeFile != file) return@post
+                    toast(getString(R.string.edit_too_large))
+                }
+                return@execute
+            }
             val result = runCatching {
                 FileInputStream(file).bufferedReader(Charsets.UTF_8).use { it.readText() }
             }
             mainHandler.post {
                 fileOperationRunning = false
-                if (isDestroyed || generation != readerGeneration || activeFile != file) return@post
+                if (isDestroyed || isFinishing || generation != readerGeneration || activeFile != file) return@post
                 val content = result.getOrNull()
                 if (content == null) {
                     toast(getString(R.string.read_error))
                     return@post
                 }
                 editorMode = true
+                editor = null
+                editorScroll = null
+                editorSavedScrollY = 0
                 showEditor(content)
             }
         }
     }
 
-    private fun showEditor(content: String, cursorPosition: Int = content.length) {
+    private fun remountEditor(scroll: ScrollView, field: EditText) {
+        clearActionProgress()
+        screen = Screen.READER
+        readerGeneration++
+        loading = false
+        programmaticPageChange = false
+        immersiveReader = true
+        setSystemBarsHidden(true)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        (scroll.parent as? ViewGroup)?.removeView(scroll)
+        mountPage(scroll)
+        field.requestFocus()
+        field.setSelection(editorCursor.coerceIn(0, field.length()))
+        scroll.post {
+            if (editorScroll === scroll) scroll.scrollTo(0, editorSavedScrollY)
+        }
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun showEditor(content: String, cursorPosition: Int = content.length, scrollY: Int = 0) {
         clearActionProgress()
         screen = Screen.READER
         readerGeneration++
@@ -734,27 +925,26 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         editorDraft = content
         editorCursor = cursorPosition.coerceIn(0, content.length)
-        val field = SwipeEditText(ui.widgetContext) { direction ->
-            if (direction < 0) showActions(ActionOrigin.EDITOR) else finishEditingToDirectory()
+        editorSavedScrollY = scrollY
+        val field = EditText(ui.widgetContext).apply {
+            setText(content)
+            setTextColor(colors.onBackground)
+            setHintTextColor(colors.muted)
+            setTextSize(fontSizeSp())
+            setLineSpacing(2f, 1.15f)
+            gravity = Gravity.TOP or Gravity.START
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            showSoftInputOnFocus = true
+            setPadding(8.dp(), 6.dp(), 8.dp(), 8.dp())
+            background = null
+            minHeight = resources.displayMetrics.heightPixels
         }
-        field.setText(content)
-        field.setTextColor(colors.onBackground)
-        field.setHintTextColor(colors.muted)
-        field.setTextSize(fontSizeSp())
-        field.setLineSpacing(2f, 1.15f)
-        field.gravity = Gravity.TOP or Gravity.START
-        field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        field.showSoftInputOnFocus = true
-        field.setPadding(8.dp(), 6.dp(), 8.dp(), 8.dp())
-        field.background = null
-        field.minHeight = resources.displayMetrics.heightPixels
         editor = field
         field.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                editorDraft = s?.toString().orEmpty()
-            }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
+                // Avoid copying the entire document (up to 4 MB) on every keystroke.
                 editorCursor = field.selectionStart.coerceAtLeast(0)
             }
         })
@@ -765,7 +955,8 @@ class MainActivity : Activity() {
         editorScroll = scroll
         mountPage(scroll)
         field.requestFocus()
-        field.setSelection(cursorPosition.coerceIn(0, field.length()))
+        field.setSelection(editorCursor.coerceIn(0, field.length()))
+        if (scrollY > 0) scroll.post { if (editorScroll === scroll) scroll.scrollTo(0, scrollY) }
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
     }
 
@@ -778,11 +969,11 @@ class MainActivity : Activity() {
         if (fileOperationRunning) return
         val value = editor?.text?.toString() ?: editorDraft
         fileOperationRunning = true
-        val bytes = value.toByteArray(Charsets.UTF_8)
         executor.execute {
             val atomic = android.util.AtomicFile(file)
             var output: FileOutputStream? = null
             val success = try {
+                val bytes = value.toByteArray(Charsets.UTF_8)
                 val stream = atomic.startWrite()
                 output = stream
                 stream.write(bytes)
@@ -794,28 +985,29 @@ class MainActivity : Activity() {
             }
             mainHandler.post {
                 fileOperationRunning = false
+                if (isDestroyed || isFinishing) return@post
                 if (!success) {
                     toast(getString(R.string.storage_error))
                     return@post
                 }
+                deleteDraftCache()
                 editorMode = false
                 editor = null
                 editorScroll = null
                 editorDraft = ""
                 editorCursor = 0
+                editorSavedScrollY = 0
+                characterIndex = null
+                clearProgressPrefs(file)
                 (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(root.windowToken, 0)
                 if (returnToDirectory) {
                     activeFile = null
                     showDirectory()
                 } else {
-                    activeReader?.close()
                     activeReader = FilePageReader(file)
                     currentPageStart = 0L
                     currentPageNext = 0L
                     pageStarts.clear()
-                    characterIndex = null
-                    prefs.edit().remove(progressKey(file)).remove(scrollRatioKey(file))
-                        .remove(viewportRatioKey(file)).remove(jumpKey(file)).apply()
                     showReader(resume = false)
                 }
             }
@@ -823,11 +1015,19 @@ class MainActivity : Activity() {
     }
 
     private fun insertNewline() {
-        val target = editor ?: return
-        val start = target.selectionStart.coerceAtLeast(0)
-        target.text?.insert(start, "\n")
-        val cursor = (start + 1).coerceAtMost(target.length())
-        showEditor(target.text?.toString().orEmpty(), cursor)
+        val target = editor
+        val scroll = editorScroll
+        if (target != null && scroll != null) {
+            val start = editorCursor.coerceIn(0, target.length())
+            target.text?.insert(start, "\n")
+            editorCursor = (start + 1).coerceAtMost(target.length())
+            remountEditor(scroll, target)
+            return
+        }
+        val start = editorCursor.coerceIn(0, editorDraft.length)
+        editorDraft = editorDraft.substring(0, start) + "\n" + editorDraft.substring(start)
+        editorCursor = (start + 1).coerceAtMost(editorDraft.length)
+        showEditor(editorDraft, editorCursor, editorSavedScrollY)
     }
 
     private fun loadInitialReaderWindow(offset: Long, jump: ProgressJump?, resume: Boolean) {
@@ -837,6 +1037,7 @@ class MainActivity : Activity() {
         val scroll = readerScroll ?: return
         loading = true
         val generation = readerGeneration
+        val isMd = file.extension.equals("md", true)
         val legacyRatio = if (resume) prefs.getFloat(scrollRatioKey(file), 0f).coerceIn(0f, 1f) else 0f
         val viewportRatio = if (resume) prefs.getFloat(viewportRatioKey(file), -1f) else -1f
         val savedJump = if (resume) savedJumpByte(file) else null
@@ -849,14 +1050,24 @@ class MainActivity : Activity() {
                 val currentStart = indexed.lastOrNull() ?: 0L
                 val starts = indexed.toMutableList()
                 val pages = mutableListOf<Page>()
-                if (starts.size > 1) pages += reader.readPage(starts[starts.lastIndex - 1])
+                if (starts.size > 1) {
+                    val prevStart = starts[starts.lastIndex - 1]
+                    val prevFence = if (isMd) reader.markdownFenceBefore(prevStart) else null
+                    pages += reader.readPageWithFence(prevStart, prevFence)
+                }
                 var cursor = currentStart
+                var fence = if (pages.isNotEmpty() && isMd) {
+                    pages.last().endFence
+                } else if (isMd) {
+                    reader.markdownFenceBefore(currentStart)
+                } else null
                 var count = 0
-                while (count < 3 && cursor < reader.length()) {
-                    val page = reader.readPage(cursor)
+                while (count < 3 && cursor < length) {
+                    val page = reader.readPageWithFence(cursor, fence)
                     pages += page
+                    fence = page.endFence
                     count++
-                    if (page.nextStart >= reader.length()) break
+                    if (page.nextStart >= length) break
                     cursor = page.nextStart
                     starts += cursor
                 }
@@ -864,8 +1075,9 @@ class MainActivity : Activity() {
                 LoadedWindow(currentStart, starts.distinct().sorted(), pages, jumpByte, sourceOffset)
             }
             mainHandler.post main@{
-                if (isDestroyed || generation != readerGeneration || screen != Screen.READER ||
-                    editorMode || activeReader !== reader || readerPageColumn !== column) return@main
+                if (isDestroyed || isFinishing || generation != readerGeneration || screen != Screen.READER ||
+                    editorMode || activeReader !== reader || readerPageColumn !== column
+                ) return@main
                 val window = result.getOrNull()
                 if (window == null) {
                     loading = false
@@ -881,10 +1093,10 @@ class MainActivity : Activity() {
                     loadedPages += page
                     column.addView(createReaderPageView(file, page))
                 }
-                scroll.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                scroll.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
                     override fun onPreDraw(): Boolean {
-                        scroll.viewTreeObserver.removeOnPreDrawListener(this)
-                        if (generation != readerGeneration || readerScroll !== scroll) return true
+                        if (scroll.viewTreeObserver.isAlive) scroll.viewTreeObserver.removeOnPreDrawListener(this)
+                        if (isDestroyed || generation != readerGeneration || readerScroll !== scroll) return true
                         val index = loadedPages.indexOfFirst { it.start == window.currentStart }.coerceAtLeast(0)
                         val view = column.getChildAt(index) as? TextView
                         val pageHeight = view?.height ?: 0
@@ -895,23 +1107,22 @@ class MainActivity : Activity() {
                             window.jumpSourceOffset != null && view?.layout != null -> {
                                 val page = loadedPages[index]
                                 val source = window.jumpSourceOffset.coerceIn(0, page.text.length)
-                                val displayed = if (file.extension.equals("md", true))
-                                    matchingLineOffset(page.text, view.text, source) else source
+                                val displayed = if (isMd) matchingLineOffset(page.text, view.text, source) else source
                                 val line = view.layout.getLineForOffset(view.text.codePointBoundary(displayed))
                                 view.top + view.totalPaddingTop + view.layout.getLineTop(line)
                             }
-                            else -> (view?.top ?: 0) + if (viewportRatio >= 0f)
-                                (pageHeight * viewportRatio.coerceIn(0f, 1f)).roundToInt() else (legacyRange * legacyRatio).roundToInt()
+                            else -> (view?.top ?: 0) + if (viewportRatio >= 0f) {
+                                (pageHeight * viewportRatio.coerceIn(0f, 1f)).roundToInt()
+                            } else (legacyRange * legacyRatio).roundToInt()
                         }
                         scroll.scrollTo(0, targetY.coerceAtLeast(0))
                         readerJumpByte = window.jumpByte
                         currentPageStart = window.currentStart
                         currentPageNext = loadedPages.getOrNull(index)?.nextStart ?: reader.length()
-                        restoreSavedPosition = false
                         loading = false
                         programmaticPageChange = false
                         updateVisiblePage(scroll.scrollY)
-                        saveProgress()
+                        flushProgressSave()
                         return true
                     }
                 })
@@ -920,6 +1131,7 @@ class MainActivity : Activity() {
     }
 
     private fun createReaderPageView(file: File, page: Page): TextView {
+        val codeBackground = ArgbEvaluator().evaluate(0.1f, colors.background, colors.outline) as Int
         return TextView(ui.widgetContext).apply {
             setTextColor(colors.onBackground)
             setTextSize(fontSizeSp())
@@ -929,7 +1141,11 @@ class MainActivity : Activity() {
             setTypeface(Typeface.create("sans", Typeface.NORMAL))
             setLinkTextColor(colors.accent)
             movementMethod = LinkMovementMethod.getInstance()
-            text = if (file.extension.equals("md", true)) markdownStyle(page.text) else SpannableStringBuilder(page.text)
+            text = if (file.extension.equals("md", true)) {
+                MarkdownRenderer.render(ui.widgetContext, page.text, page.startFence, colors.accent, codeBackground)
+            } else {
+                page.text
+            }
         }
     }
 
@@ -937,17 +1153,23 @@ class MainActivity : Activity() {
         val reader = activeReader ?: return
         val column = readerPageColumn ?: return
         val scroll = readerScroll ?: return
+        val file = activeFile ?: return
         val last = loadedPages.lastOrNull() ?: return
         if (last.nextStart >= reader.length() || loading || programmaticPageChange) return
         loading = true
         val generation = readerGeneration
-        val file = activeFile ?: return
+        val isMd = file.extension.equals("md", true)
         executor.execute {
-            val result = runCatching { reader.readPage(last.nextStart) }
+            val result = runCatching {
+                if (isMd) reader.readPageWithFence(last.nextStart, last.endFence)
+                else reader.readPage(last.nextStart)
+            }
             mainHandler.post next@{
-                if (generation != readerGeneration || screen != Screen.READER || readerPageColumn !== column) return@next
+                if (isDestroyed || isFinishing || generation != readerGeneration ||
+                    screen != Screen.READER || readerPageColumn !== column
+                ) return@next
                 val page = result.getOrNull()
-                if (page == null) {
+                if (page == null || page.text.isEmpty()) {
                     loading = false
                     return@next
                 }
@@ -955,12 +1177,16 @@ class MainActivity : Activity() {
                 loadedPages += page
                 if (!pageStarts.contains(page.start)) pageStarts += page.start
                 column.addView(createReaderPageView(file, page))
-                column.post layout@{
-                    if (generation != readerGeneration || readerScroll !== scroll) return@layout
-                    programmaticPageChange = false
-                    loading = false
-                    updateVisiblePage(scroll.scrollY)
-                }
+                scroll.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw(): Boolean {
+                        if (scroll.viewTreeObserver.isAlive) scroll.viewTreeObserver.removeOnPreDrawListener(this)
+                        if (isDestroyed || generation != readerGeneration || readerScroll !== scroll) return true
+                        programmaticPageChange = false
+                        loading = false
+                        updateVisiblePage(scroll.scrollY)
+                        return true
+                    }
+                })
             }
         }
     }
@@ -969,19 +1195,28 @@ class MainActivity : Activity() {
         val reader = activeReader ?: return
         val column = readerPageColumn ?: return
         val scroll = readerScroll ?: return
+        val file = activeFile ?: return
         val first = loadedPages.firstOrNull() ?: return
         val index = pageStarts.indexOf(first.start)
         if (index <= 0 || loading || programmaticPageChange) return
         val previousStart = pageStarts[index - 1]
         val generation = readerGeneration
-        val file = activeFile ?: return
+        val isMd = file.extension.equals("md", true)
         loading = true
         executor.execute {
-            val result = runCatching { reader.readPage(previousStart) }
+            val result = runCatching {
+                if (isMd) {
+                    reader.readPageWithFence(previousStart, reader.markdownFenceBefore(previousStart))
+                } else {
+                    reader.readPage(previousStart)
+                }
+            }
             mainHandler.post next@{
-                if (generation != readerGeneration || screen != Screen.READER || readerPageColumn !== column) return@next
+                if (isDestroyed || isFinishing || generation != readerGeneration ||
+                    screen != Screen.READER || readerPageColumn !== column
+                ) return@next
                 val page = result.getOrNull()
-                if (page == null) {
+                if (page == null || page.text.isEmpty()) {
                     loading = false
                     return@next
                 }
@@ -989,40 +1224,64 @@ class MainActivity : Activity() {
                 programmaticPageChange = true
                 loadedPages.add(0, page)
                 column.addView(createReaderPageView(file, page), 0)
-                column.post layout@{
-                    if (generation != readerGeneration || readerScroll !== scroll) return@layout
-                    scroll.scrollBy(0, column.height - oldHeight)
-                    programmaticPageChange = false
-                    loading = false
-                    updateVisiblePage(scroll.scrollY)
-                }
+                scroll.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw(): Boolean {
+                        if (scroll.viewTreeObserver.isAlive) scroll.viewTreeObserver.removeOnPreDrawListener(this)
+                        if (isDestroyed || generation != readerGeneration || readerScroll !== scroll) return true
+                        val delta = (column.height - oldHeight).coerceAtLeast(0)
+                        if (delta > 0) scroll.scrollBy(0, delta)
+                        programmaticPageChange = false
+                        loading = false
+                        updateVisiblePage(scroll.scrollY)
+                        return true
+                    }
+                })
             }
         }
     }
 
     private fun updateVisiblePage(scrollY: Int) {
         val column = readerPageColumn ?: return
-        val index = loadedPages.indices.firstOrNull { column.getChildAt(it).bottom > scrollY + 4.dp() }
-            ?: (loadedPages.size - 1).coerceAtLeast(0)
+        val index = loadedPages.indices.firstOrNull { i ->
+            val child = column.getChildAt(i)
+            child != null && child.bottom > scrollY + 4.dp()
+        } ?: (loadedPages.size - 1).coerceAtLeast(0)
         val page = loadedPages.getOrNull(index) ?: return
         currentPageStart = page.start
         currentPageNext = page.nextStart
-        readerScroll?.contentDescription = "readerWindow first=${loadedPages.firstOrNull()?.start ?: 0} current=${page.start} last=${loadedPages.lastOrNull()?.start ?: 0} scroll=${readerScroll?.scrollY ?: scrollY}"
+        // Keep diagnostic window state out of contentDescription so TalkBack reads document text.
+        readerScroll?.tag = "readerWindow first=${loadedPages.firstOrNull()?.start ?: 0} current=${page.start} last=${loadedPages.lastOrNull()?.start ?: 0} scroll=${readerScroll?.scrollY ?: scrollY}"
     }
 
-    private fun saveProgress() {
+    private fun scheduleProgressSave() {
+        if (progressSaveScheduled) return
+        progressSaveScheduled = true
+        mainHandler.postDelayed(saveProgressRunnable, 350L)
+    }
+
+    private fun flushProgressSave() {
+        if (progressSaveScheduled) {
+            mainHandler.removeCallbacks(saveProgressRunnable)
+            progressSaveScheduled = false
+        }
+        persistProgressNow()
+    }
+
+    private fun persistProgressNow() {
+        progressSaveScheduled = false
         val file = activeFile ?: return
         if (screen == Screen.READER && !editorMode && loadedPages.isNotEmpty() && !programmaticPageChange) {
             val scroll = readerScroll ?: return
             val column = readerPageColumn ?: return
             updateVisiblePage(scroll.scrollY)
             val index = loadedPages.indexOfFirst { it.start == currentPageStart }
-            val view = column.getChildAt(index)
+            val view = if (index >= 0) column.getChildAt(index) else null
             val localY = (scroll.scrollY - (view?.top ?: 0)).coerceAtLeast(0)
             val pageRange = ((view?.height ?: 0) - scroll.height).coerceAtLeast(0)
             val ratio = if (pageRange > 0) (localY.toFloat() / pageRange).coerceIn(0f, 1f) else 0f
-            val viewportRatio = if (view != null && view.height > 0)
-                (localY.toFloat() / view.height).coerceIn(0f, 1f) else 0f
+            val viewportRatio = if (view != null && view.height > 0) {
+                (localY.toFloat() / view.height).coerceIn(0f, 1f)
+            } else 0f
             prefs.edit()
                 .putLong(progressKey(file), currentPageStart)
                 .putFloat(scrollRatioKey(file), ratio)
@@ -1034,71 +1293,175 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun clearProgressPrefs(file: File) {
+        prefs.edit()
+            .remove(progressKey(file))
+            .remove(scrollRatioKey(file))
+            .remove(viewportRatioKey(file))
+            .remove(jumpKey(file))
+            .apply()
+    }
+
+    private fun migrateProgressPrefs(oldFile: File, newFile: File) {
+        val all = prefs.all
+        val editor = prefs.edit()
+        ReadingPrefKeys.migrate(
+            oldPath = oldFile.absolutePath,
+            newPath = newFile.absolutePath,
+            readValue = { key -> all[key] },
+            writeValue = { key, value ->
+                when (value) {
+                    is Long -> editor.putLong(key, value)
+                    is Float -> editor.putFloat(key, value)
+                    is Int -> editor.putInt(key, value)
+                    is Boolean -> editor.putBoolean(key, value)
+                    is String -> editor.putString(key, value)
+                }
+            },
+            removeKey = { key -> editor.remove(key) },
+        )
+        editor.apply()
+    }
+
     private fun showRenameDialog() {
         val file = activeFile ?: return
-        ui.renameDialog(file.nameWithoutExtension) { name ->
-            val clean = name.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
-            if (clean.isEmpty()) return@renameDialog false
-            run {
-                val ext = file.extension.ifEmpty { "txt" }
-                val target = uniqueFile(clean + "." + ext)
-                val renamed = try { file.renameTo(target) } catch (_: Exception) { false }
-                val success = renamed || (target.exists() && !file.exists())
-                if (success) {
-                    activeReader?.close()
-                    activeReader = FilePageReader(target)
-                    activeFile = target
-                    currentPageStart = prefs.getLong(progressKey(target), 0L).coerceIn(0L, target.length())
-                    currentPageNext = currentPageStart
-                    pageStarts.clear()
-                    restoreSavedPosition = actionOrigin == ActionOrigin.READER
-                    showActions(actionOrigin)
-                } else toast(getString(R.string.storage_error))
-                success
+        val ext = file.extension.ifEmpty { "txt" }
+        val dialog = ui.renameDialog(file.nameWithoutExtension) { name, done ->
+            val clean = DocumentFiles.sanitizeDocumentBaseName(name, ext)
+            if (clean.isEmpty()) {
+                done(false)
+                return@renameDialog
             }
-        }.show()
+            val desiredName = "$clean.$ext"
+            if (desiredName == file.name) {
+                done(true)
+                return@renameDialog
+            }
+            if (fileOperationRunning) {
+                done(false)
+                return@renameDialog
+            }
+            fileOperationRunning = true
+            val generation = readerGeneration
+            executor.execute {
+                val outcome = runCatching {
+                    val target = DocumentFiles.uniqueFile(rootDirectory, desiredName)
+                    val renamed = file.renameTo(target)
+                    val success = renamed || (target.exists() && !file.exists())
+                    if (success) target else null
+                }
+                mainHandler.post {
+                    fileOperationRunning = false
+                    if (isDestroyed || isFinishing) return@post
+                    val target = outcome.getOrNull()
+                    if (target != null && generation == readerGeneration) {
+                        migrateProgressPrefs(file, target)
+                        characterIndex = null
+                        activeReader = FilePageReader(target)
+                        activeFile = target
+                        currentPageStart = prefs.getLong(progressKey(target), 0L).coerceIn(0L, target.length())
+                        currentPageNext = currentPageStart
+                        pageStarts.clear()
+                        done(true)
+                        showActions(actionOrigin)
+                    } else if (target != null) {
+                        migrateProgressPrefs(file, target)
+                        done(true)
+                    } else {
+                        toast(getString(R.string.storage_error))
+                        done(false)
+                    }
+                }
+            }
+        }
+        showTrackedDialog(dialog)
     }
 
     private fun confirmDelete() {
         val file = activeFile ?: return
-        ui.components.confirm(
+        val dialog = ui.components.confirm(
             title = getString(R.string.delete_confirm),
             message = file.name,
             confirmLabel = getString(R.string.delete),
             cancelLabel = getString(R.string.cancel),
             destructive = true,
         ) {
-            val deleted = try { file.delete() } catch (_: Exception) { false }
-            if (!deleted && file.exists()) toast(getString(R.string.storage_error)) else {
-                prefs.edit().remove(progressKey(file)).remove(scrollRatioKey(file))
-                    .remove(viewportRatioKey(file)).remove(jumpKey(file)).apply()
-                activeFile = null
-                showDirectory()
+            if (fileOperationRunning) return@confirm
+            fileOperationRunning = true
+            executor.execute {
+                val deleted = runCatching { file.delete() }.getOrDefault(false)
+                val stillExists = file.exists()
+                mainHandler.post {
+                    fileOperationRunning = false
+                    if (isDestroyed || isFinishing) return@post
+                    if (!deleted && stillExists) {
+                        toast(getString(R.string.storage_error))
+                    } else {
+                        clearProgressPrefs(file)
+                        characterIndex = null
+                        activeReader = null
+                        activeFile = null
+                        showDirectory()
+                    }
+                }
             }
-        }.show()
+        }
+        showTrackedDialog(dialog)
     }
 
+    private fun showTrackedDialog(dialog: Dialog) {
+        dismissActiveDialog()
+        activeDialog = dialog
+        dialog.setOnDismissListener {
+            if (activeDialog === dialog) activeDialog = null
+        }
+        dialog.show()
+    }
+
+    private fun dismissActiveDialog() {
+        activeDialog?.let { if (it.isShowing) it.dismiss() }
+        activeDialog = null
+    }
+
+    @Suppress("DEPRECATION")
     private fun launchImporter() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-        intent.type = "*/*"
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/plain", "text/markdown"))
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/plain", "text/markdown"))
+        }
         startActivityForResult(intent, importRequestCode)
     }
 
     private fun createNewDocument() {
-        val file = uniqueFile("新建文本文档.txt")
-        try {
-            file.writeText("", Charsets.UTF_8)
-            activeFile = file
-            activeReader?.close()
-            activeReader = FilePageReader(file)
-            currentPageStart = 0L
-            pageStarts.clear()
-            editorMode = true
-            showEditor("")
-        } catch (_: Exception) {
-            toast(getString(R.string.storage_error))
+        if (fileOperationRunning) return
+        fileOperationRunning = true
+        val defaultName = getString(R.string.new_document_default_name) + ".txt"
+        executor.execute {
+            val result = runCatching {
+                val file = DocumentFiles.createUniqueFile(rootDirectory, defaultName)
+                file
+            }
+            mainHandler.post {
+                fileOperationRunning = false
+                if (isDestroyed || isFinishing) return@post
+                val file = result.getOrNull()
+                if (file == null) {
+                    toast(getString(R.string.storage_error))
+                    return@post
+                }
+                activeExternal = false
+                activeFile = file
+                activeReader = FilePageReader(file)
+                currentPageStart = 0L
+                pageStarts.clear()
+                characterIndex = null
+                editorMode = true
+                editor = null
+                editorScroll = null
+                editorSavedScrollY = 0
+                showEditor("")
+            }
         }
     }
 
@@ -1126,17 +1489,23 @@ class MainActivity : Activity() {
 
     private fun copyUriToLibrary(uri: Uri) {
         executor.execute {
-            val name = queryDisplayName(uri) ?: "document.txt"
-            if (!name.lowercase(Locale.US).endsWith(".md") && !name.lowercase(Locale.US).endsWith(".txt")) {
+            val name = DocumentFiles.sanitizeFileName(queryDisplayName(uri), "document.txt")
+            if (!DocumentFiles.isSupportedDocumentName(name)) {
                 mainHandler.post {
+                    if (isDestroyed || isFinishing) return@post
                     toast(getString(R.string.file_type_error))
                     showSettings()
                 }
                 return@execute
             }
-            val target = uniqueFile(name)
-            val ok = copyUriToFile(uri, target)
+            val ok = runCatching {
+                val target = DocumentFiles.createUniqueFile(rootDirectory, name)
+                val copied = copyUriToFile(uri, target)
+                if (!copied) target.delete()
+                copied
+            }.getOrDefault(false)
             mainHandler.post {
+                if (isDestroyed || isFinishing) return@post
                 toast(if (ok) getString(R.string.import_success) else getString(R.string.storage_error))
                 showDirectory()
             }
@@ -1144,24 +1513,61 @@ class MainActivity : Activity() {
     }
 
     private fun openExternalDocument(uri: Uri) {
+        clearActionProgress()
+        editorMode = false
+        editor = null
+        editorScroll = null
+        editorDraft = ""
+        editorCursor = 0
+        editorSavedScrollY = 0
+        val generation = ++readerGeneration
+        val extension = DocumentFiles.resolveExternalTempExtension(externalName)
         val status = ui.components.status(MiniStatus.LOADING, externalName)
         mountPage(ui.scrollPage(getString(R.string.reading), status))
         executor.execute {
-            val temp = File(cacheDir, "opened_${System.currentTimeMillis()}.txt")
+            val temp = File(cacheDir, "opened_${System.currentTimeMillis()}.$extension")
             val ok = copyUriToFile(uri, temp)
+            if (!ok) temp.delete()
             mainHandler.post {
+                if (isDestroyed || isFinishing || generation != readerGeneration) {
+                    temp.delete()
+                    return@post
+                }
                 if (!ok) {
                     toast(getString(R.string.storage_error))
                     activeExternal = false
-                    showDirectory()
+                    externalSource = null
+                    ensureStorageAndShowDirectory()
                 } else {
+                    deleteExternalTemp()
                     externalTemp = temp
                     activeFile = temp
                     activeReader = FilePageReader(temp)
                     currentPageStart = 0L
                     pageStarts.clear()
+                    characterIndex = null
                     showReader()
                 }
+            }
+        }
+    }
+
+    private fun deleteExternalTemp() {
+        val temp = externalTemp
+        externalTemp = null
+        if (temp != null) runCatching { temp.delete() }
+    }
+
+    private fun deleteDraftCache() {
+        runCatching { if (draftCacheFile.exists()) draftCacheFile.delete() }
+    }
+
+    private fun cleanupOrphanedTempFiles() {
+        val dir = cacheDir
+        executor.execute {
+            runCatching {
+                dir.listFiles { file -> file.isFile && file.name.startsWith("opened_") }
+                    ?.forEach { it.delete() }
             }
         }
     }
@@ -1169,32 +1575,40 @@ class MainActivity : Activity() {
     private fun importExternalToLibrary() {
         if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
             toast(getString(R.string.permission_needed))
-            awaitingStorageSettings = true
-            try {
-                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
-            } catch (_: Exception) {
-                awaitingStorageSettings = false
-                showPermissionMessage()
-            }
+            if (!launchAllFilesAccessSettings()) showPermissionMessage()
             return
         }
         val source = externalSource ?: return
         executor.execute {
-            val name = queryDisplayName(source) ?: externalName
-            if (!name.lowercase(Locale.US).endsWith(".txt") && !name.lowercase(Locale.US).endsWith(".md")) {
-                mainHandler.post { toast(getString(R.string.file_type_error)) }
+            val name = DocumentFiles.sanitizeFileName(queryDisplayName(source) ?: externalName, "document.txt")
+            if (!DocumentFiles.isSupportedDocumentName(name)) {
+                mainHandler.post {
+                    if (isDestroyed || isFinishing) return@post
+                    toast(getString(R.string.file_type_error))
+                }
                 return@execute
             }
-            val target = uniqueFile(name)
-            val copied = copyUriToFile(source, target)
+            val copied = runCatching {
+                val target = DocumentFiles.createUniqueFile(rootDirectory, name)
+                val ok = copyUriToFile(source, target)
+                if (!ok) target.delete()
+                ok
+            }.getOrDefault(false)
             if (!copied) {
-                mainHandler.post { toast(getString(R.string.storage_error)) }
+                mainHandler.post {
+                    if (isDestroyed || isFinishing) return@post
+                    toast(getString(R.string.storage_error))
+                }
                 return@execute
             }
+            // Intended move semantics: remove source URI when supported by the provider.
             try { contentResolver.delete(source, null, null) } catch (_: Exception) { }
             mainHandler.post {
+                if (isDestroyed || isFinishing) return@post
                 toast(getString(R.string.import_success))
+                deleteExternalTemp()
                 activeExternal = false
+                externalSource = null
                 activeFile = null
                 finish()
             }
@@ -1207,18 +1621,17 @@ class MainActivity : Activity() {
             Screen.SETTINGS -> showDirectory()
             Screen.READER -> {
                 if (editorMode) finishEditingToDirectory() else {
-                    saveProgress()
+                    flushProgressSave()
                     if (activeExternal) finish() else showDirectory()
                 }
             }
             Screen.ACTIONS -> when (actionOrigin) {
                 ActionOrigin.DIRECTORY -> showDirectory()
                 ActionOrigin.READER -> {
-                    restoreSavedPosition = true
                     val jump = actionProgress?.takeIf { it.adjusted }?.let { ProgressJump(it.index, it.position) }
                     showReader(jump)
                 }
-                ActionOrigin.EDITOR -> showEditor(editorDraft, editorCursor)
+                ActionOrigin.EDITOR -> showReader()
             }
         }
     }
@@ -1231,138 +1644,25 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun libraryFiles(): List<File> {
-        return rootDirectory.listFiles { file ->
-            file.isFile && (file.extension.equals("txt", true) || file.extension.equals("md", true))
-        }?.sortedBy { it.name.lowercase(Locale.getDefault()) } ?: emptyList()
-    }
-
-    private fun documentRow(file: File): View = ui.components.row(
-        title = displayTitle(file),
-        subtitle = ".${file.extension.lowercase(Locale.US)}  ·  ${formatBytes(file.length())}",
-        onLongClick = {
+    private fun documentRow(entry: DirectoryEntry): View {
+        val file = entry.file
+        return ui.components.row(
+            title = displayTitle(file),
+            subtitle = ".${file.extension.lowercase(Locale.US)}  ·  ${formatBytes(entry.length)}",
+            onLongClick = {
+                activeExternal = false
+                activeFile = file
+                showActions(ActionOrigin.DIRECTORY)
+                true
+            },
+        ) {
             activeExternal = false
             activeFile = file
-            showActions(ActionOrigin.DIRECTORY)
-            true
-        },
-    ) {
-        activeExternal = false
-        activeFile = file
-        activeReader?.close()
-        activeReader = FilePageReader(file)
-        currentPageStart = prefs.getLong(progressKey(file), 0L).coerceIn(0L, file.length())
-        restoreSavedPosition = true
-        pageStarts.clear()
-        showReader()
-    }
-
-    private fun markdownStyle(text: String): SpannableStringBuilder {
-        val output = SpannableStringBuilder()
-        var inCodeBlock = false
-        val headingColor = colors.accent
-        val codeBackground = ArgbEvaluator().evaluate(0.1f, colors.background, colors.outline) as Int
-        val lines = text.split('\n')
-
-        lines.forEachIndexed { index, rawLine ->
-            var line = rawLine.trimEnd('\r')
-            if (line.trimStart().startsWith("```")) {
-                inCodeBlock = !inCodeBlock
-                if (index < lines.lastIndex) output.append('\n')
-                return@forEachIndexed
-            }
-
-            var headingLevel = 0
-            var quote = false
-            when {
-                inCodeBlock -> Unit
-                line.matches(Regex("\\s*(---+|\\*\\*\\*+|___+)\\s*")) -> line = ""
-                line.trimStart().startsWith(">") -> {
-                    quote = true
-                    line = line.trimStart().removePrefix(">").removePrefix(" ")
-                }
-                Regex("^\\s*#{1,6}\\s+").containsMatchIn(line) -> {
-                    val prefix = Regex("^\\s*#{1,6}\\s+").find(line)!!
-                    headingLevel = prefix.value.count { it == '#' }
-                    line = line.removeRange(prefix.range)
-                }
-                Regex("^\\s*[-*+]\\s+\\[[ xX]]\\s+").containsMatchIn(line) -> {
-                    val prefix = Regex("^\\s*[-*+]\\s+\\[[ xX]]\\s+").find(line)!!
-                    val checked = Regex("\\[[xX]]").containsMatchIn(prefix.value)
-                    line = (if (checked) "✓  " else "□  ") + line.removeRange(prefix.range)
-                }
-                Regex("^\\s*[-*+]\\s+").containsMatchIn(line) -> {
-                    val prefix = Regex("^\\s*[-*+]\\s+").find(line)!!
-                    line = "•  " + line.removeRange(prefix.range)
-                }
-                Regex("^\\s*\\d+[.)]\\s+").containsMatchIn(line) -> {
-                    val prefix = Regex("^\\s*(\\d+[.)])\\s+").find(line)!!
-                    line = prefix.groupValues[1] + "  " + line.removeRange(prefix.range)
-                }
-                line.trimStart().startsWith("|") && line.contains("|") -> {
-                    val cells = line.trim().trim('|').split('|').map { it.trim() }
-                    if (cells.isNotEmpty() && cells.all { it.isEmpty() || it.matches(Regex(":?-{2,}:?")) }) {
-                        line = ""
-                    } else {
-                        line = cells.filter { it.isNotEmpty() }.joinToString("     ·     ")
-                    }
-                }
-            }
-
-            val rendered = SpannableStringBuilder(line)
-            if (inCodeBlock) {
-                if (rendered.isNotEmpty()) {
-                    rendered.setSpan(TypefaceSpan("monospace"), 0, rendered.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    rendered.setSpan(BackgroundColorSpan(codeBackground), 0, rendered.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-            } else {
-                renderInlineMarkdown(rendered, headingColor, codeBackground)
-                if (headingLevel > 0 && rendered.isNotEmpty()) {
-                    rendered.setSpan(StyleSpan(Typeface.BOLD), 0, rendered.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    rendered.setSpan(RelativeSizeSpan(if (headingLevel <= 2) 1.14f else 1.07f), 0, rendered.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    rendered.setSpan(ForegroundColorSpan(headingColor), 0, rendered.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-                if (quote && rendered.isNotEmpty()) {
-                    rendered.setSpan(ForegroundColorSpan(headingColor), 0, rendered.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    rendered.setSpan(BackgroundColorSpan(codeBackground), 0, rendered.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-            }
-            output.append(rendered)
-            if (index < lines.lastIndex) output.append('\n')
+            activeReader = FilePageReader(file)
+            currentPageStart = prefs.getLong(progressKey(file), 0L).coerceIn(0L, entry.length)
+            pageStarts.clear()
+            showReader()
         }
-        return output
-    }
-
-    private fun renderInlineMarkdown(text: SpannableStringBuilder, linkColor: Int, codeBackground: Int) {
-        val linkPattern = Regex("\\[([^]]+)]\\((https?://[^)]+)\\)")
-        linkPattern.findAll(text.toString()).toList().asReversed().forEach { match ->
-            val label = match.groups[1] ?: return@forEach
-            val url = match.groups[2]?.value ?: return@forEach
-            val start = label.range.first
-            val end = label.range.last + 1
-            text.setSpan(URLSpan(url), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            text.setSpan(ForegroundColorSpan(linkColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            text.delete(end, match.range.last + 1)
-            text.delete(match.range.first, start)
-        }
-
-        fun replaceMarkers(pattern: Regex, style: () -> Any, markerSize: Int = 1, background: Int? = null) {
-            pattern.findAll(text.toString()).toList().asReversed().forEach { match ->
-                val content = match.groups[1] ?: return@forEach
-                val start = content.range.first
-                val end = content.range.last + 1
-                text.setSpan(style(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                if (background != null) text.setSpan(BackgroundColorSpan(background), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                text.delete(end, match.range.last + 1)
-                text.delete(match.range.first, match.range.first + markerSize)
-            }
-        }
-
-        replaceMarkers(Regex("\\*\\*(.+?)\\*\\*"), { StyleSpan(Typeface.BOLD) }, 2)
-        replaceMarkers(Regex("(?<!\\*)\\*([^*]+)\\*(?!\\*)"), { StyleSpan(Typeface.ITALIC) })
-        replaceMarkers(Regex("_([^_]+)_"), { StyleSpan(Typeface.ITALIC) })
-        replaceMarkers(Regex("~~(.+?)~~"), { StrikethroughSpan() }, 2)
-        replaceMarkers(Regex("`([^`]+)`"), { TypefaceSpan("monospace") }, 1, codeBackground)
     }
 
     private fun mountPage(view: View) {
@@ -1395,8 +1695,10 @@ class MainActivity : Activity() {
         } else {
             val appearance = if (darkMode) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
                 (if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
-            val immersive = if (hidden) View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE else 0
+            val immersive = if (hidden) {
+                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            } else 0
             window.decorView.systemUiVisibility = appearance or immersive
         }
     }
@@ -1415,109 +1717,37 @@ class MainActivity : Activity() {
 
     private fun findScrollView(view: View): ScrollView? {
         if (view is ScrollView) return view
-        if (view is ViewGroup) for (i in 0 until view.childCount) findScrollView(view.getChildAt(i))?.let { return it }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) findScrollView(view.getChildAt(i))?.let { return it }
+        }
         return null
     }
 
-    private fun queryDisplayName(uri: Uri): String? {
-        return try {
-            contentResolver.query(uri, arrayOf("_display_name"), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            }
-        } catch (_: Exception) { null }
-    }
-
-    private fun uniqueFile(name: String): File {
-        val base = name.substringBeforeLast('.', name)
-        val ext = name.substringAfterLast('.', "txt")
-        var candidate = File(rootDirectory, name)
-        var index = 2
-        while (candidate.exists()) {
-            candidate = File(rootDirectory, "$base ($index).$ext")
-            index++
+    private fun queryDisplayName(uri: Uri): String? = try {
+        contentResolver.query(uri, arrayOf("_display_name"), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
         }
-        return candidate
-    }
+    } catch (_: Exception) { null }
 
     private fun displayTitle(file: File): String = file.nameWithoutExtension.ifEmpty { file.name }
 
-    private fun progressKey(file: File): String = "progress:" + file.absolutePath
-    private fun scrollRatioKey(file: File): String = "scroll-ratio:" + file.absolutePath
-    private fun viewportRatioKey(file: File): String = "viewport-ratio:" + file.absolutePath
-    private fun jumpKey(file: File): String = "jump-byte:" + file.absolutePath
+    private fun progressKey(file: File): String = ReadingPrefKeys.progress(file.absolutePath)
+    private fun scrollRatioKey(file: File): String = ReadingPrefKeys.scrollRatio(file.absolutePath)
+    private fun viewportRatioKey(file: File): String = ReadingPrefKeys.viewportRatio(file.absolutePath)
+    private fun jumpKey(file: File): String = ReadingPrefKeys.jumpByte(file.absolutePath)
     private fun savedJumpByte(file: File): Long? = prefs.getLong(jumpKey(file), -1L).takeIf { it >= 0L }
 
     private fun fontSizeSp(setting: Int = prefs.getInt("font_size", 4)): Float =
         13f + setting.coerceIn(0, 12) * 0.75f
 
-    private fun formatBytes(bytes: Long): String {
-        return when {
-            bytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / 1024f / 1024f)
-            bytes >= 1024 -> String.format(Locale.US, "%.0f KB", bytes / 1024f)
-            else -> "$bytes B"
-        }
+    private fun formatBytes(bytes: Long): String = when {
+        bytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / 1024f / 1024f)
+        bytes >= 1024 -> String.format(Locale.US, "%.0f KB", bytes / 1024f)
+        else -> "$bytes B"
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
     private fun Int.dp(): Int = (this * resources.displayMetrics.density).roundToInt()
     private fun Float.dp(): Int = (this * resources.displayMetrics.density).roundToInt()
-
-    private class SwipeEditText(
-        context: Context,
-        private val onSwipe: (Int) -> Unit
-    ) : EditText(context) {
-        private var downX = 0f
-        private var downY = 0f
-        private var trackingSwipe = false
-
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.x
-                    downY = event.y
-                    trackingSwipe = false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = event.x - downX
-                    val dy = event.y - downY
-                    if (!trackingSwipe && abs(dx) > 32.dp() && abs(dx) > abs(dy) * 1.2f) {
-                        trackingSwipe = true
-                        parent?.requestDisallowInterceptTouchEvent(true)
-                        return true
-                    }
-                    if (trackingSwipe) return true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (trackingSwipe) {
-                        val dx = event.x - downX
-                        trackingSwipe = false
-                        onSwipe(if (dx > 0f) 1 else -1)
-                        return true
-                    }
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    trackingSwipe = false
-                }
-            }
-            return super.onTouchEvent(event)
-        }
-
-        private fun Int.dp(): Int = (this * resources.displayMetrics.density).roundToInt()
-    }
-
-    private class SwipeFrameLayout(context: Context, private val callback: (Int) -> Unit) : FrameLayout(context) {
-        private var downX = 0f
-        private var downY = 0f
-        private var tracking = false
-
-        override fun onInterceptTouchEvent(event: MotionEvent): Boolean = false
-
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            return super.onTouchEvent(event)
-        }
-
-        private fun Int.dp(): Int = (this * resources.displayMetrics.density).roundToInt()
-    }
 }
-

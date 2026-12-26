@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "colorFormat": "#AARRGGBB",
+  "dark": {
+    "background": "#FF000000",
+    "surface": "#FF1C1F22",
+    "onBackground": "#FFF1F4F7",
+    "onSurface": "#FFF1F4F7",
+    "muted": "#FFADB7C1",
+    "accent": "#FFA1C4FD",
+    "onAccent": "#FF15223A",
+    "outline": "#FF64717E",
+    "focus": "#FFA1C4FD",
+    "danger": "#FFFFB4AB",
+    "pressOverlay": "#29000000",
+    "neutralRipple": "#22FFFFFF"
+  },
+  "light": {
+    "background": "#FFF5F7FA",
+    "surface": "#FFFFFFFF",
+    "onBackground": "#FF192027",
+    "onSurface": "#FF192027",
+    "muted": "#FF53606D",
+    "accent": "#FF2456A1",
+    "onAccent": "#FFFFFFFF",
+    "outline": "#FF74808F",
+    "focus": "#FF2456A1",
+    "danger": "#FF9E2926",
+    "pressOverlay": "#24FFFFFF",
+    "neutralRipple": "#18000000"
+  },
+  "dimensionsDp": {"spaceXs": 4, "spaceSm": 8, "spaceMd": 12, "touchMin": 48, "radius": 12, "mediaRadius": 14, "pageMargin": 12, "mediaGap": 8},
+  "textSp": {"title": 20, "body": 14, "caption": 12},
+  "safeMarginPercent": {"roundHorizontal": 14, "roundVertical": 16},
+  "layout": {"minimumTwoColumnContentWidthDp": 176.0, "maximumTwoColumnFontScale": 1.3},
+  "primaryGradient": {
+    "dark": {"angleDegreesCss": 120.0, "stops": [{"offset": 0, "color": "#FFA1C4FD"}, {"offset": 1, "color": "#FFC2E9FB"}]},
+    "light": null
+  }
+}

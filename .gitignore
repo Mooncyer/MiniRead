@@ -35,6 +35,7 @@ test/local/
 !app/src/main/AndroidManifest.xml
 !app/src/main/res/**/*.xml
 !docs/**/*.xml
+!vendor/miniui/**/*.xml
 
 # Keep source design assets and test fixtures explicitly tracked
 !assets/icon.png
