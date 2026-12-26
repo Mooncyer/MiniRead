@@ -9,12 +9,17 @@ internal object ReadingPrefKeys {
     const val SCROLL_RATIO_PREFIX = "scroll-ratio:"
     const val VIEWPORT_RATIO_PREFIX = "viewport-ratio:"
     const val JUMP_BYTE_PREFIX = "jump-byte:"
+    const val PINNED_AT_PREFIX = "pinned-at:"
+    const val LAST_OPENED_PREFIX = "last-opened:"
 
     fun progress(path: String): String = PROGRESS_PREFIX + path
     fun scrollRatio(path: String): String = SCROLL_RATIO_PREFIX + path
     fun viewportRatio(path: String): String = VIEWPORT_RATIO_PREFIX + path
     fun jumpByte(path: String): String = JUMP_BYTE_PREFIX + path
+    fun pinnedAt(path: String): String = PINNED_AT_PREFIX + path
+    fun lastOpened(path: String): String = LAST_OPENED_PREFIX + path
 
+    /** Reading progress keys cleared when a document's content is overwritten. */
     fun allFor(path: String): List<String> = listOf(
         progress(path),
         scrollRatio(path),
@@ -22,7 +27,16 @@ internal object ReadingPrefKeys {
         jumpByte(path),
     )
 
-    /** Copies progress entries from [oldPath] to [newPath] and deletes the old entries. */
+    /** Document metadata keys preserved across edits and cleared only on deletion. */
+    fun metaFor(path: String): List<String> = listOf(
+        pinnedAt(path),
+        lastOpened(path),
+    )
+
+    /** All per-document preference keys migrated on rename and removed on deletion. */
+    fun allDocumentKeysFor(path: String): List<String> = allFor(path) + metaFor(path)
+
+    /** Copies progress and metadata entries from [oldPath] to [newPath] and deletes the old entries. */
     fun migrate(
         oldPath: String,
         newPath: String,
@@ -31,8 +45,8 @@ internal object ReadingPrefKeys {
         removeKey: (String) -> Unit,
     ) {
         if (oldPath == newPath) return
-        val oldKeys = allFor(oldPath)
-        val newKeys = allFor(newPath)
+        val oldKeys = allDocumentKeysFor(oldPath)
+        val newKeys = allDocumentKeysFor(newPath)
         for (index in oldKeys.indices) {
             val oldKey = oldKeys[index]
             val newKey = newKeys[index]

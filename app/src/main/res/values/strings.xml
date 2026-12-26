@@ -31,4 +31,16 @@
     <string name="no_documents">将文档放入 MiniRead 文件夹，或从设置导入。</string>
     <string name="new_document_default_name">新建文本文档</string>
     <string name="link_open_error">无法打开此链接</string>
+    <string name="check_updates">检查更新</string>
+    <string name="current_version">当前版本 %1$s</string>
+    <string name="sort_mode_value">排序：%1$s</string>
+    <string name="sort_by_name">按名称</string>
+    <string name="sort_by_recent">最近阅读</string>
+    <string name="sort_by_modified">最近修改</string>
+    <string name="sort_by_size">文件大小</string>
+    <string name="pin_to_top">置顶</string>
+    <string name="unpin">取消置顶</string>
+    <string name="pinned_to_top">已置顶</string>
+    <string name="unpinned">已取消置顶</string>
+    <string name="pinned_badge">置顶</string>
 </resources>

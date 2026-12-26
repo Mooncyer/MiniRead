@@ -1,5 +1,12 @@
 # 变更记录
 
+## 0.1.2
+
+- **检查更新入口**：设置页底部新增版本号提示与「检查更新」按钮，调用系统浏览器打开 GitHub Releases（不申请网络权限，无浏览器安全兜底）。
+- **文档排序与置顶**：新增 `DocumentSorting.kt`（按名称 / 最近阅读 / 最近修改 / 文件大小，按名称使用 `Collator` 支持中文拼音与英文忽略大小写），设置页点击「排序：…」直接循环切换；文档操作页新增「置顶 / 取消置顶」，多篇置顶按最新置顶时间倒序，目录显示置顶标记。`ReadingPrefKeys` 扩展 `pinned-at:` / `last-opened:` 元信息键，重命名迁移全部键、删除清除全部键、编辑保存仅重置阅读进度键。
+- **编辑界面阅读进度**：新增 `TextCharacterIndex`（按 Unicode code point 计数，与 `Utf8CharacterIndex` 语义一致），编辑操作页对超过 10,000 字的实时草稿显示阅读进度并支持表冠微调预览，返回编辑页时精准跳转并保留原有 `EditText` 与 Undo 栈；同步优化阅读/编辑操作页「阅读进度」文字在矩形屏上的左右留白，与标题对齐。
+- **测试**：新增 `DocumentSortingTest`，扩展 `DocumentFilesTest`（元信息键迁移与隔离）与 `ReadingProgressTest`（`TextCharacterIndex` 代理对与跨检查点映射）。
+
 ## 0.1.1
 
 - 升级内置依赖至 MiniUI `0.1.1`（附 `-sources.jar`、校验和、`LICENSE` 与 `miniui-tokens.json`）；对齐矩形屏满宽标题留白、`75%` 图标按钮及重命名弹窗圆屏安全边距。

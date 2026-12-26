@@ -6,8 +6,8 @@
 
 - **MainActivity**：管理目录、设置、阅读、文档操作等页面状态；处理系统文件打开、权限、主题、手势、Generic Motion 表冠事件、生命周期草稿保存与异步编辑保存。
 - **MiniReadUi**：将 MiniUI `0.1.1` 的深浅主题、页容器、标题（补充矩形屏水平留白与截断）、文档行、按钮、滑块和确认框接入手表页面；重命名弹窗同步对齐圆屏安全留白。
-- **DocumentFiles / ReadingPrefKeys**：提供文件名清洗（防路径穿越、控制字符与字节超限）、原子唯一文件创建、外部临时文件扩展名保留，以及重命名时的阅读进度键迁移。
-- **FilePageReader / Utf8CharacterIndex**：随机访问文件读取器，单次操作复用 `RandomAccessFile` 句柄，按约 12 KiB UTF-8 窗口读取并优先在换行边界切页，避免畸形连续字节退化为 1 字节/页；UTF-8 字符索引在查询前校验文件长度未变化。
+- **DocumentFiles / ReadingPrefKeys / DocumentSorting**：提供文件名清洗（防路径穿越、控制字符与字节超限）、原子唯一文件创建、外部临时文件扩展名保留、4 种文档排序与置顶规则（`Collator` 自然排序），以及阅读进度键与元信息键（置顶/最近打开）的分离清理和重命名迁移。
+- **FilePageReader / Utf8CharacterIndex / TextCharacterIndex**：随机访问文件读取器，单次操作复用 `RandomAccessFile` 句柄，按约 12 KiB UTF-8 窗口读取并优先在换行边界切页，避免畸形连续字节退化为 1 字节/页；UTF-8 字符索引在查询前校验文件长度未变化；`TextCharacterIndex` 为 `<= 4 MB` 内存编辑草稿提供带检查点的 Unicode code-point 映射。
 - **MarkdownRenderer / MarkdownParser**：预编译正则，行内代码优先分词，`snake_case` 安全斜体，支持 ```` ``` ```` 与 `~~~` 跨页围栏追踪，使用 `SafeUrlSpan` 捕获无浏览器设备的 `ActivityNotFoundException`。
 - **SharedPreferences**：存储主题、阅读字号、表冠灵敏度、每个文档的字节偏移和页内滚动比例（滚动期间 350 ms 防抖，抬手/暂停/切页立即落盘）。
 

@@ -72,8 +72,11 @@ class DocumentFilesTest {
             ReadingPrefKeys.scrollRatio("/dir/a.txt") to 0.5f,
             ReadingPrefKeys.viewportRatio("/dir/a.txt") to 0.25f,
             ReadingPrefKeys.jumpByte("/dir/a.txt") to 1300L,
+            ReadingPrefKeys.pinnedAt("/dir/a.txt") to 777L,
+            ReadingPrefKeys.lastOpened("/dir/a.txt") to 888L,
             // Stale entry on target should be cleared if source lacked a key.
             ReadingPrefKeys.jumpByte("/dir/c.txt") to 999L,
+            ReadingPrefKeys.pinnedAt("/dir/c.txt") to 555L,
             ReadingPrefKeys.progress("/dir/c.txt") to 100L,
         )
         ReadingPrefKeys.migrate(
@@ -87,11 +90,16 @@ class DocumentFilesTest {
         assertEquals(0.5f, store[ReadingPrefKeys.scrollRatio("/dir/b.txt")])
         assertEquals(0.25f, store[ReadingPrefKeys.viewportRatio("/dir/b.txt")])
         assertEquals(1300L, store[ReadingPrefKeys.jumpByte("/dir/b.txt")])
-        for (oldKey in ReadingPrefKeys.allFor("/dir/a.txt")) {
+        assertEquals(777L, store[ReadingPrefKeys.pinnedAt("/dir/b.txt")])
+        assertEquals(888L, store[ReadingPrefKeys.lastOpened("/dir/b.txt")])
+        for (oldKey in ReadingPrefKeys.allDocumentKeysFor("/dir/a.txt")) {
             assertNull(store[oldKey])
         }
+        // Edit progress reset list must never include pin or last-opened metadata.
+        assertFalse(ReadingPrefKeys.allFor("/dir/b.txt").contains(ReadingPrefKeys.pinnedAt("/dir/b.txt")))
+        assertFalse(ReadingPrefKeys.allFor("/dir/b.txt").contains(ReadingPrefKeys.lastOpened("/dir/b.txt")))
 
-        // Source with only progress key clears stale jump-byte on destination.
+        // Source with only progress key clears stale jump-byte and pinned-at on destination.
         store[ReadingPrefKeys.progress("/dir/d.txt")] = 42L
         ReadingPrefKeys.migrate(
             oldPath = "/dir/d.txt",
@@ -102,6 +110,7 @@ class DocumentFilesTest {
         )
         assertEquals(42L, store[ReadingPrefKeys.progress("/dir/c.txt")])
         assertFalse(store.containsKey(ReadingPrefKeys.jumpByte("/dir/c.txt")))
+        assertFalse(store.containsKey(ReadingPrefKeys.pinnedAt("/dir/c.txt")))
         assertFalse(store.containsKey(ReadingPrefKeys.progress("/dir/d.txt")))
     }
 }

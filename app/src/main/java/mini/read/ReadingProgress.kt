@@ -1,7 +1,92 @@
 package mini.read
 
+import java.io.InterruptedIOException
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+
+/** Maps UTF-16 offsets to Unicode code-point counts for an immutable in-memory editor snapshot. */
+internal class TextCharacterIndex private constructor(
+    private val text: String,
+    val totalCharacters: Long,
+    private val checkpointOffsets: IntArray,
+    private val checkpointCharacters: LongArray,
+    private val checkpointCount: Int,
+) {
+    /** Counts complete decoded code points before [utf16Offset], clamped to text bounds. */
+    fun characterAtOffset(utf16Offset: Int): Long {
+        val target = utf16Offset.coerceIn(0, text.length)
+        if (target == 0 || totalCharacters == text.length.toLong()) return target.toLong()
+        if (target == text.length) return totalCharacters
+
+        val checkpoint = floorCheckpoint(checkpointOffsets, target)
+        var offset = checkpointOffsets[checkpoint]
+        var characters = checkpointCharacters[checkpoint]
+        while (offset < target) {
+            val width = Character.charCount(text.codePointAt(offset))
+            if (offset + width > target) break // Inside a surrogate pair.
+            offset += width
+            characters++
+        }
+        return characters
+    }
+
+    /** Returns the UTF-16 offset after [characterOffset] code points, clamped to text bounds. */
+    fun offsetAtCharacter(characterOffset: Long): Int {
+        val target = characterOffset.coerceIn(0L, totalCharacters)
+        if (target == 0L || totalCharacters == text.length.toLong()) return target.toInt()
+        if (target == totalCharacters) return text.length
+
+        val checkpoint = floorCheckpoint(checkpointCharacters, target)
+        var offset = checkpointOffsets[checkpoint]
+        var remaining = target - checkpointCharacters[checkpoint]
+        while (remaining > 0L && offset < text.length) {
+            offset += Character.charCount(text.codePointAt(offset))
+            remaining--
+        }
+        return offset
+    }
+
+    private fun floorCheckpoint(positions: IntArray, target: Int): Int {
+        val found = positions.binarySearch(target, toIndex = checkpointCount)
+        return if (found >= 0) found else -found - 2
+    }
+
+    private fun floorCheckpoint(positions: LongArray, target: Long): Int {
+        val found = positions.binarySearch(target, toIndex = checkpointCount)
+        return if (found >= 0) found else -found - 2
+    }
+
+    companion object {
+        private const val CHECKPOINT_STRIDE = 16 * 1024
+
+        /** Scans [text] once. Throws [InterruptedIOException] if interrupted during the scan. */
+        fun build(text: String): TextCharacterIndex {
+            val length = text.length
+            val capacity = (length / CHECKPOINT_STRIDE + 1).coerceAtLeast(1)
+            val offsets = IntArray(capacity)
+            val characters = LongArray(capacity)
+            var checkpoints = 1
+            var offset = 0
+            var count = 0L
+            while (offset < length) {
+                if ((count and 0x3FFFL) == 0L && Thread.currentThread().isInterrupted) {
+                    throw InterruptedIOException("Editor character index scan interrupted")
+                }
+                offset += Character.charCount(text.codePointAt(offset))
+                count++
+                if (offset < length && offset - offsets[checkpoints - 1] >= CHECKPOINT_STRIDE) {
+                    offsets[checkpoints] = offset
+                    characters[checkpoints] = count
+                    checkpoints++
+                }
+            }
+            if (Thread.currentThread().isInterrupted) {
+                throw InterruptedIOException("Editor character index scan interrupted")
+            }
+            return TextCharacterIndex(text, count, offsets, characters, checkpoints)
+        }
+    }
+}
 
 internal object ReadingProgress {
     const val MIN_CHARACTERS = 10_000L

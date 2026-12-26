@@ -4,6 +4,7 @@ import android.Manifest
 import android.animation.ArgbEvaluator
 import android.app.Activity
 import android.app.Dialog
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
@@ -46,7 +47,13 @@ import java.util.concurrent.Future
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private data class DirectoryEntry(val file: File, val length: Long)
+private data class DirectoryEntry(
+    val file: File,
+    val length: Long,
+    val lastModified: Long,
+    val lastOpened: Long,
+    val pinnedAt: Long,
+)
 private data class LoadedWindow(
     val currentStart: Long,
     val starts: List<Long>,
@@ -55,9 +62,20 @@ private data class LoadedWindow(
     val jumpSourceOffset: Int?,
 )
 private data class ReaderAnchor(val pageStart: Long, val charactersIntoPage: Int, val exactByte: Long?, val atEnd: Boolean)
+private data class EditorAnchor(val utf16Offset: Int, val atEnd: Boolean)
+private data class EditorJump(val offset: Int, val atEnd: Boolean)
 private data class ProgressJump(val index: Utf8CharacterIndex, val character: Long)
 private data class CachedCharacterIndex(val file: File, val modified: Long, val index: Utf8CharacterIndex)
-private class ActionProgress(val index: Utf8CharacterIndex, val value: TextView, position: Long) {
+private sealed class ProgressSource {
+    abstract val totalCharacters: Long
+    data class Reader(val index: Utf8CharacterIndex) : ProgressSource() {
+        override val totalCharacters: Long get() = index.totalCharacters
+    }
+    data class Editor(val index: TextCharacterIndex) : ProgressSource() {
+        override val totalCharacters: Long get() = index.totalCharacters
+    }
+}
+private class ActionProgress(val source: ProgressSource, val value: TextView, position: Long) {
     val crown = ReadingProgress.Crown()
     var position = position
     var adjusted = false
@@ -120,6 +138,8 @@ class MainActivity : Activity() {
     private val storageRequestCode = 41
     private val importRequestCode = 42
     private val draftMaxBytes = 4_000_000L
+    private val sortModePrefKey = "doc_sort_mode"
+    private val releasesUrl = "https://github.com/Mooncyer/MiniRead/releases"
 
     private lateinit var ui: MiniReadUi
     private val colors get() = ui.tokens.colors
@@ -396,7 +416,7 @@ class MainActivity : Activity() {
                 val setting = prefs.getInt("crown_sensitivity", 4).coerceIn(1, 8)
                 val progress = actionProgress
                 if (screen == Screen.ACTIONS && progress != null) {
-                    val total = progress.index.totalCharacters
+                    val total = progress.source.totalCharacters
                     val percent = ReadingProgress.percent(progress.position, total)
                     val next = progress.crown.step(delta, setting, percent)
                     if (next != percent) {
@@ -579,14 +599,32 @@ class MainActivity : Activity() {
         mountPage(page)
 
         val dir = rootDirectory
+        val sortMode = currentSortMode()
+        val prefsSnapshot = prefs.all
         executor.execute {
             val result = runCatching {
                 if (!dir.exists()) dir.mkdirs()
-                dir.listFiles { file ->
+                val entries = dir.listFiles { file ->
                     file.isFile && DocumentFiles.isSupportedDocumentName(file.name)
-                }?.sortedBy { it.name.lowercase(Locale.getDefault()) }
-                    ?.map { DirectoryEntry(it, it.length()) }
-                    ?: emptyList()
+                }?.map { file ->
+                    val path = file.absolutePath
+                    DirectoryEntry(
+                        file = file,
+                        length = file.length(),
+                        lastModified = file.lastModified(),
+                        lastOpened = (prefsSnapshot[ReadingPrefKeys.lastOpened(path)] as? Long) ?: 0L,
+                        pinnedAt = (prefsSnapshot[ReadingPrefKeys.pinnedAt(path)] as? Long) ?: 0L,
+                    )
+                }.orEmpty()
+                DocumentSorting.sort(entries, sortMode) { entry ->
+                    SortableDocument(
+                        name = entry.file.name,
+                        length = entry.length,
+                        lastModified = entry.lastModified,
+                        lastOpened = entry.lastOpened,
+                        pinnedAt = entry.pinnedAt,
+                    )
+                }
             }
             mainHandler.post {
                 if (isDestroyed || isFinishing || generation != readerGeneration || screen != Screen.DIRECTORY) {
@@ -642,9 +680,65 @@ class MainActivity : Activity() {
             })
         }
         ui.addRow(body, themeRow)
+        lateinit var sortButton: android.widget.Button
+        sortButton = components.button(
+            getString(R.string.sort_mode_value, sortModeLabel(currentSortMode())),
+            MiniButtonStyle.SECONDARY,
+        ) {
+            val next = currentSortMode().next()
+            prefs.edit().putString(sortModePrefKey, next.prefValue).apply()
+            sortButton.text = getString(R.string.sort_mode_value, sortModeLabel(next))
+        }
+        ui.addRow(body, sortButton)
+        val versionName = currentVersionName()
+        if (versionName.isNotEmpty()) {
+            body.addView(TextView(ui.widgetContext).apply {
+                text = getString(R.string.current_version, versionName)
+                textSize = ui.tokens.dimensions.captionSp.toFloat()
+                setTextColor(colors.muted)
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, ui.tokens.dimensions.spaceXs.dp(), 0, ui.tokens.dimensions.spaceXs.dp())
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+        ui.addRow(body, components.button(getString(R.string.check_updates), MiniButtonStyle.SECONDARY) {
+            openReleasesPage()
+        })
         val page = ui.scrollPage(getString(R.string.settings), body)
         mountPage(page)
         if (scrollY > 0) findScrollView(page)?.let { scroll -> scroll.post { scroll.scrollTo(0, scrollY) } }
+    }
+
+    private fun currentSortMode(): DocumentSortMode =
+        DocumentSortMode.fromPref(prefs.getString(sortModePrefKey, null))
+
+    private fun sortModeLabel(mode: DocumentSortMode): String = getString(
+        when (mode) {
+            DocumentSortMode.NAME -> R.string.sort_by_name
+            DocumentSortMode.LAST_OPENED -> R.string.sort_by_recent
+            DocumentSortMode.LAST_MODIFIED -> R.string.sort_by_modified
+            DocumentSortMode.SIZE -> R.string.sort_by_size
+        },
+    )
+
+    private fun currentVersionName(): String = runCatching {
+        val info = if (Build.VERSION.SDK_INT >= 33) {
+            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0)
+        }
+        info.versionName.orEmpty()
+    }.getOrDefault("")
+
+    private fun openReleasesPage() {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(releasesUrl)).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            toast(getString(R.string.link_open_error))
+        }
     }
 
     private fun setDarkMode(value: Boolean) {
@@ -672,15 +766,15 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showReader(jump: ProgressJump? = null, resume: Boolean = true) {
+    private fun showReader(jump: ProgressJump? = null, resume: Boolean = true, editorJump: EditorJump? = null) {
         clearActionProgress()
         if (editorMode) {
             val existingScroll = editorScroll
             val existingEditor = editor
             if (existingScroll != null && existingEditor != null) {
-                remountEditor(existingScroll, existingEditor)
+                remountEditor(existingScroll, existingEditor, editorJump)
             } else {
-                showEditor(editorDraft, editorCursor, editorSavedScrollY)
+                showEditor(editorDraft, editorJump?.offset ?: editorCursor, editorSavedScrollY, editorJump)
             }
             return
         }
@@ -727,8 +821,10 @@ class MainActivity : Activity() {
     private fun showActions(origin: ActionOrigin? = null) {
         clearActionProgress()
         val fromReader = screen == Screen.READER && !editorMode && origin != ActionOrigin.DIRECTORY
+        val fromEditor = screen == Screen.READER && editorMode && origin != ActionOrigin.DIRECTORY
         if (fromReader) flushProgressSave()
         val anchor = if (fromReader) captureReaderAnchor() else null
+        var editorAnchor: EditorAnchor? = null
         if (origin != null) {
             actionOrigin = origin
         } else if (screen != Screen.ACTIONS) {
@@ -742,6 +838,7 @@ class MainActivity : Activity() {
                 editorCursor = it.selectionStart.coerceAtLeast(0)
             }
             editorSavedScrollY = editorScroll?.scrollY ?: editorSavedScrollY
+            if (fromEditor) editorAnchor = captureEditorAnchor()
             (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(root.windowToken, 0)
         }
         screen = Screen.ACTIONS
@@ -752,19 +849,62 @@ class MainActivity : Activity() {
         val components = ui.components
         val file = activeFile
         val progressSlot = FrameLayout(ui.widgetContext).apply { visibility = View.GONE }
-        if (actionOrigin == ActionOrigin.READER && !editorMode && file != null) body.addView(progressSlot)
+        if (!activeExternal && file != null && (actionOrigin == ActionOrigin.READER || actionOrigin == ActionOrigin.EDITOR)) {
+            body.addView(progressSlot)
+        }
         if (activeExternal) {
             ui.addRow(body, components.button(getString(R.string.import_to_notes)) { importExternalToLibrary() })
         } else if (editorMode) {
             ui.addRow(body, components.button(getString(R.string.exit_edit)) { finishEditing() })
             ui.addRow(body, components.button(getString(R.string.insert_newline), MiniButtonStyle.SECONDARY) { insertNewline() })
         } else {
+            if (file != null) {
+                val pinLabel = getString(if (isPinned(file)) R.string.unpin else R.string.pin_to_top)
+                ui.addRow(body, components.button(pinLabel, MiniButtonStyle.SECONDARY) { togglePin(file) })
+            }
             ui.addRow(body, components.button(getString(R.string.rename), MiniButtonStyle.SECONDARY) { showRenameDialog() })
             ui.addRow(body, components.button(getString(R.string.edit)) { beginEditing() })
             ui.addRow(body, components.button(getString(R.string.delete), MiniButtonStyle.DANGER) { confirmDelete() })
         }
         mountPage(ui.scrollPage(activeFile?.let { displayTitle(it) } ?: externalName, body))
-        if (file != null && progressSlot.parent === body) prepareActionProgress(file, anchor, progressSlot)
+        if (file != null && progressSlot.parent === body) {
+            if (actionOrigin == ActionOrigin.EDITOR) {
+                prepareEditorActionProgress(editorDraft, editorAnchor, progressSlot)
+            } else {
+                prepareActionProgress(file, anchor, progressSlot)
+            }
+        }
+    }
+
+    private fun isPinned(file: File): Boolean =
+        prefs.getLong(ReadingPrefKeys.pinnedAt(file.absolutePath), 0L) > 0L
+
+    private fun togglePin(file: File) {
+        val key = ReadingPrefKeys.pinnedAt(file.absolutePath)
+        if (isPinned(file)) {
+            prefs.edit().remove(key).apply()
+            toast(getString(R.string.unpinned))
+        } else {
+            val maxExisting = prefs.all.entries
+                .filter { it.key.startsWith(ReadingPrefKeys.PINNED_AT_PREFIX) }
+                .mapNotNull { it.value as? Long }
+                .maxOrNull() ?: 0L
+            val nextPinnedAt = maxOf(System.currentTimeMillis(), maxExisting + 1L)
+            prefs.edit().putLong(key, nextPinnedAt).apply()
+            toast(getString(R.string.pinned_to_top))
+        }
+        if (actionOrigin == ActionOrigin.DIRECTORY) showDirectory() else showActions(actionOrigin)
+    }
+
+    private fun captureEditorAnchor(): EditorAnchor {
+        val fallback = EditorAnchor(editorCursor.coerceIn(0, editorDraft.length), false)
+        val field = editor ?: return fallback
+        val scroll = editorScroll ?: return fallback
+        val layout = field.layout ?: return fallback
+        val atEnd = scroll.scrollY > 0 && !scroll.canScrollVertically(1)
+        val y = (scroll.scrollY - field.top - field.totalPaddingTop).coerceAtLeast(0)
+        val line = layout.getLineForVertical(y)
+        return EditorAnchor(layout.getLineStart(line).coerceIn(0, editorDraft.length), atEnd)
     }
 
     private fun clearActionProgress() {
@@ -824,34 +964,66 @@ class MainActivity : Activity() {
                 val (index, position, modified) = payload
                 characterIndex = CachedCharacterIndex(file, modified, index)
                 if (index.totalCharacters <= ReadingProgress.MIN_CHARACTERS) return@post
-                val body = ui.column().apply {
-                    val d = ui.tokens.dimensions
-                    setPaddingRelative(0, d.spaceXs.dp(), 0, d.spaceSm.dp())
-                }
-                val title = TextView(ui.widgetContext).apply {
-                    text = getString(R.string.reading_progress)
-                    setTextSize(ui.tokens.dimensions.bodySp.toFloat())
-                    setTextColor(colors.onBackground)
-                    setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-                }
-                val value = TextView(ui.widgetContext).apply {
-                    setTextSize(ui.tokens.dimensions.captionSp.toFloat())
-                    setTextColor(colors.accent)
-                    fontFeatureSettings = "tnum"
-                }
-                body.addView(title)
-                body.addView(value)
-                slot.addView(body)
-                val progress = ActionProgress(index, value, position)
-                actionProgress = progress
-                renderActionProgress(progress)
-                slot.visibility = View.VISIBLE
+                mountActionProgress(ProgressSource.Reader(index), position, slot)
             }
         }
     }
 
+    private fun prepareEditorActionProgress(draft: String, anchor: EditorAnchor?, slot: FrameLayout) {
+        val generation = readerGeneration
+        val snapshot = anchor ?: EditorAnchor(editorCursor.coerceIn(0, draft.length), false)
+        progressTask = executor.submit {
+            val result = runCatching {
+                if (draft.length <= ReadingProgress.MIN_CHARACTERS) return@runCatching null
+                val index = TextCharacterIndex.build(draft)
+                if (index.totalCharacters <= ReadingProgress.MIN_CHARACTERS) return@runCatching null
+                val position = if (snapshot.atEnd) {
+                    index.totalCharacters
+                } else {
+                    index.characterAtOffset(snapshot.utf16Offset)
+                }
+                index to position.coerceIn(0L, index.totalCharacters)
+            }
+            mainHandler.post {
+                if (isDestroyed || isFinishing || generation != readerGeneration || screen != Screen.ACTIONS ||
+                    actionOrigin != ActionOrigin.EDITOR || !editorMode || !slot.isAttachedToWindow
+                ) return@post
+                progressTask = null
+                val payload = result.getOrNull() ?: return@post
+                val (index, position) = payload
+                mountActionProgress(ProgressSource.Editor(index), position, slot)
+            }
+        }
+    }
+
+    private fun mountActionProgress(source: ProgressSource, position: Long, slot: FrameLayout) {
+        val body = ui.column().apply {
+            val d = ui.tokens.dimensions
+            val inset = if (resources.configuration.isScreenRound) 0 else d.spaceMd.dp()
+            setPaddingRelative(inset, d.spaceXs.dp(), inset, d.spaceSm.dp())
+        }
+        val title = TextView(ui.widgetContext).apply {
+            text = getString(R.string.reading_progress)
+            setTextSize(ui.tokens.dimensions.bodySp.toFloat())
+            setTextColor(colors.onBackground)
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val value = TextView(ui.widgetContext).apply {
+            setTextSize(ui.tokens.dimensions.captionSp.toFloat())
+            setTextColor(colors.accent)
+            fontFeatureSettings = "tnum"
+        }
+        body.addView(title)
+        body.addView(value)
+        slot.addView(body)
+        val progress = ActionProgress(source, value, position)
+        actionProgress = progress
+        renderActionProgress(progress)
+        slot.visibility = View.VISIBLE
+    }
+
     private fun renderActionProgress(progress: ActionProgress) {
-        val total = progress.index.totalCharacters
+        val total = progress.source.totalCharacters
         progress.value.text = getString(
             R.string.reading_progress_value,
             ReadingProgress.percent(progress.position, total),
@@ -895,10 +1067,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun remountEditor(scroll: ScrollView, field: EditText) {
+    private fun remountEditor(scroll: ScrollView, field: EditText, jump: EditorJump? = null) {
         clearActionProgress()
         screen = Screen.READER
-        readerGeneration++
+        val generation = ++readerGeneration
         loading = false
         programmaticPageChange = false
         immersiveReader = true
@@ -906,18 +1078,27 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         (scroll.parent as? ViewGroup)?.removeView(scroll)
         mountPage(scroll)
-        field.requestFocus()
-        field.setSelection(editorCursor.coerceIn(0, field.length()))
-        scroll.post {
-            if (editorScroll === scroll) scroll.scrollTo(0, editorSavedScrollY)
+        if (jump != null) {
+            applyEditorJump(scroll, field, jump, generation)
+        } else {
+            field.requestFocus()
+            field.setSelection(editorCursor.coerceIn(0, field.length()))
+            scroll.post {
+                if (editorScroll === scroll) scroll.scrollTo(0, editorSavedScrollY)
+            }
         }
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
     }
 
-    private fun showEditor(content: String, cursorPosition: Int = content.length, scrollY: Int = 0) {
+    private fun showEditor(
+        content: String,
+        cursorPosition: Int = content.length,
+        scrollY: Int = 0,
+        jump: EditorJump? = null,
+    ) {
         clearActionProgress()
         screen = Screen.READER
-        readerGeneration++
+        val generation = ++readerGeneration
         loading = false
         programmaticPageChange = false
         immersiveReader = true
@@ -954,10 +1135,40 @@ class MainActivity : Activity() {
         scroll.addView(field, ViewGroup.LayoutParams(-1, -2))
         editorScroll = scroll
         mountPage(scroll)
-        field.requestFocus()
-        field.setSelection(editorCursor.coerceIn(0, field.length()))
-        if (scrollY > 0) scroll.post { if (editorScroll === scroll) scroll.scrollTo(0, scrollY) }
+        if (jump != null) {
+            applyEditorJump(scroll, field, jump, generation)
+        } else {
+            field.requestFocus()
+            field.setSelection(editorCursor.coerceIn(0, field.length()))
+            if (scrollY > 0) scroll.post { if (editorScroll === scroll) scroll.scrollTo(0, scrollY) }
+        }
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun applyEditorJump(scroll: ScrollView, field: EditText, jump: EditorJump, generation: Long) {
+        val targetOffset = field.text.codePointBoundary(jump.offset.coerceIn(0, field.length()))
+        editorCursor = targetOffset
+        field.requestFocus()
+        field.setSelection(targetOffset)
+        scroll.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (scroll.viewTreeObserver.isAlive) scroll.viewTreeObserver.removeOnPreDrawListener(this)
+                if (isDestroyed || generation != readerGeneration || editorScroll !== scroll) return true
+                val layout = field.layout
+                val targetY = when {
+                    jump.atEnd -> (field.height - scroll.height).coerceAtLeast(0)
+                    targetOffset == 0 -> 0
+                    layout != null -> {
+                        val line = layout.getLineForOffset(targetOffset.coerceIn(0, field.length()))
+                        (field.top + field.totalPaddingTop + layout.getLineTop(line)).coerceAtLeast(0)
+                    }
+                    else -> editorSavedScrollY
+                }
+                scroll.scrollTo(0, targetY)
+                editorSavedScrollY = targetY
+                return true
+            }
+        })
     }
 
     private fun finishEditing() = saveEditor(returnToDirectory = false)
@@ -999,6 +1210,7 @@ class MainActivity : Activity() {
                 editorSavedScrollY = 0
                 characterIndex = null
                 clearProgressPrefs(file)
+                recordLastOpened(file)
                 (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(root.windowToken, 0)
                 if (returnToDirectory) {
                     activeFile = null
@@ -1294,12 +1506,19 @@ class MainActivity : Activity() {
     }
 
     private fun clearProgressPrefs(file: File) {
-        prefs.edit()
-            .remove(progressKey(file))
-            .remove(scrollRatioKey(file))
-            .remove(viewportRatioKey(file))
-            .remove(jumpKey(file))
-            .apply()
+        prefs.edit().apply {
+            ReadingPrefKeys.allFor(file.absolutePath).forEach(::remove)
+        }.apply()
+    }
+
+    private fun clearDocumentPrefs(file: File) {
+        prefs.edit().apply {
+            ReadingPrefKeys.allDocumentKeysFor(file.absolutePath).forEach(::remove)
+        }.apply()
+    }
+
+    private fun recordLastOpened(file: File) {
+        prefs.edit().putLong(ReadingPrefKeys.lastOpened(file.absolutePath), System.currentTimeMillis()).apply()
     }
 
     private fun migrateProgressPrefs(oldFile: File, newFile: File) {
@@ -1397,7 +1616,7 @@ class MainActivity : Activity() {
                     if (!deleted && stillExists) {
                         toast(getString(R.string.storage_error))
                     } else {
-                        clearProgressPrefs(file)
+                        clearDocumentPrefs(file)
                         characterIndex = null
                         activeReader = null
                         activeFile = null
@@ -1453,6 +1672,7 @@ class MainActivity : Activity() {
                 activeExternal = false
                 activeFile = file
                 activeReader = FilePageReader(file)
+                recordLastOpened(file)
                 currentPageStart = 0L
                 pageStarts.clear()
                 characterIndex = null
@@ -1628,10 +1848,19 @@ class MainActivity : Activity() {
             Screen.ACTIONS -> when (actionOrigin) {
                 ActionOrigin.DIRECTORY -> showDirectory()
                 ActionOrigin.READER -> {
-                    val jump = actionProgress?.takeIf { it.adjusted }?.let { ProgressJump(it.index, it.position) }
+                    val jump = actionProgress?.takeIf { it.adjusted }?.let {
+                        val source = it.source as? ProgressSource.Reader ?: return@let null
+                        ProgressJump(source.index, it.position)
+                    }
                     showReader(jump)
                 }
-                ActionOrigin.EDITOR -> showReader()
+                ActionOrigin.EDITOR -> {
+                    val editorJump = actionProgress?.takeIf { it.adjusted }?.let {
+                        val source = it.source as? ProgressSource.Editor ?: return@let null
+                        EditorJump(source.index.offsetAtCharacter(it.position), it.position >= source.totalCharacters)
+                    }
+                    showReader(editorJump = editorJump)
+                }
             }
         }
     }
@@ -1646,9 +1875,11 @@ class MainActivity : Activity() {
 
     private fun documentRow(entry: DirectoryEntry): View {
         val file = entry.file
+        val details = ".${file.extension.lowercase(Locale.US)}  ·  ${formatBytes(entry.length)}"
+        val subtitle = if (entry.pinnedAt > 0L) "${getString(R.string.pinned_badge)}  ·  $details" else details
         return ui.components.row(
             title = displayTitle(file),
-            subtitle = ".${file.extension.lowercase(Locale.US)}  ·  ${formatBytes(entry.length)}",
+            subtitle = subtitle,
             onLongClick = {
                 activeExternal = false
                 activeFile = file
@@ -1659,6 +1890,7 @@ class MainActivity : Activity() {
             activeExternal = false
             activeFile = file
             activeReader = FilePageReader(file)
+            recordLastOpened(file)
             currentPageStart = prefs.getLong(progressKey(file), 0L).coerceIn(0L, entry.length)
             pageStarts.clear()
             showReader()

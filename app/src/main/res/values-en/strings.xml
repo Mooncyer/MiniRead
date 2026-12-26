@@ -31,4 +31,16 @@
     <string name="no_documents">Add files to MiniRead or import one in Settings.</string>
     <string name="new_document_default_name">New note</string>
     <string name="link_open_error">No app available to open link</string>
+    <string name="check_updates">Check for updates</string>
+    <string name="current_version">Version %1$s</string>
+    <string name="sort_mode_value">Sort: %1$s</string>
+    <string name="sort_by_name">Name</string>
+    <string name="sort_by_recent">Recently opened</string>
+    <string name="sort_by_modified">Last modified</string>
+    <string name="sort_by_size">File size</string>
+    <string name="pin_to_top">Pin to top</string>
+    <string name="unpin">Unpin</string>
+    <string name="pinned_to_top">Pinned</string>
+    <string name="unpinned">Unpinned</string>
+    <string name="pinned_badge">Pinned</string>
 </resources>
