@@ -1,14 +1,9 @@
 <resources>
     <string name="app_name">笔记</string>
-    <string name="app_subtitle">MINIREAD</string>
-    <string name="directory">目录</string>
     <string name="settings">设置</string>
     <string name="reading">阅读</string>
-    <string name="back">返回</string>
-    <string name="search">搜索</string>
     <string name="import_document">导入文档</string>
     <string name="new_document">新建文档</string>
-    <string name="font_size">字号</string>
     <string name="dark_mode">深色</string>
     <string name="light_mode">浅色</string>
     <string name="rename">重命名</string>

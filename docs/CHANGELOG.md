@@ -1,5 +1,16 @@
 # 变更记录
 
+## 0.1.1
+
+- 升级内置依赖至 MiniUI `0.1.1`（附 `-sources.jar`、校验和、`LICENSE` 与 `miniui-tokens.json`）；对齐矩形屏满宽标题留白、`75%` 图标按钮及重命名弹窗圆屏安全边距。
+- **安全与数据完整性**：新增 `DocumentFiles.kt` 清洗 `_display_name`（防路径穿越、控制字符与 UTF-8 文件名超长），使用 `createNewFile()` 原子创建唯一文件；新增 `ReadingPrefKeys.migrate()` 修复重命名未迁移全部 4 个阅读进度键的问题。保留外部“导入到笔记”的移动文件（尝试删除源 URI）语义。
+- **Android 兼容性与外部打开**：补齐 Android 10（API 29）外部存储权限与 `requestLegacyExternalStorage`；拆分 `ACTION_VIEW` intent-filter 支持无扩展名 `content://` `text/plain` / `text/markdown`；外部临时文件保留 `.md`/`.txt` 后缀并在冷启动和退出时自动清理；移除导入器多余的 `FLAG_GRANT_WRITE_URI_PERMISSION`。
+- **阅读器、编辑与性能**：`FilePageReader` 复用单次 `RandomAccessFile` 句柄、防止畸形连续 UTF-8 字节退化为 1 字节/页并防护文件缩短；`Utf8CharacterIndex` 校验文件长度变化；抽出 `MarkdownRenderer.kt`（预编译正则、行内代码优先、`snake_case` 安全斜体、表格修复、跨页围栏追踪、`SafeUrlSpan` 无浏览器兜底）；滚动进度 350 ms 防抖；目录扫描/重命名/删除/新建均移至后台线程；保存回目录同步清旧进度；优化编辑 `TextWatcher`、保留 Undo 与滚动位置、补齐 `onSaveInstanceState`（大草稿写私有缓存）及弹窗/异步回调生命周期守卫。
+- **无障碍、测试与工程卫生**：将 `readerScroll` 调试串从 `contentDescription` 迁至 `tag`；本地化新建文档默认名称；清理死代码与 5 个未使用字符串资源；接入 `test/fixtures/` 单元测试（`FixturesTest`）与 `AndroidJUnitRunner` 冒烟测试；收紧 `proguard-rules.pro` 与 `META-INF` 排除规则；补齐 `gradlew` 执行权限、SHA-256 校验、`.gitattributes`、`gradle.properties`、`.github/workflows/build-apk.yml`（含 `lintDebug`、`assembleDebugAndroidTest` 与签名 Release 构建）。
+- **文档与隐私**：修正 README 编辑页手势描述及版本/架构/构建文档，并脱敏历史表冠记录中的设备 serial。
+
+验证：`0.1.1-Beta` 签名 Release APK（与 `0.1.0` 同签名，可直接覆盖升级）已通过人工审查。
+
 ## 0.1.0
 
 - 超过 10,000 个 Unicode 字符的 UTF-8 文档，从阅读页左滑可查看百分比以及已读／总字符数。

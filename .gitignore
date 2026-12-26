@@ -17,28 +17,15 @@ local.properties
 .DS_Store
 Thumbs.db
 
-# Local release bundles
+# Local release bundles and build artifacts
 release/
-
 *.apk
 *.aab
 *.apks
 *.log
 
-# Local device captures and temporary regression files
+# Local device captures and private test documents
 test/local/
-*.png
-*.jpg
-*.jpeg
-*.webp
-*.xml
-!app/src/main/AndroidManifest.xml
-!app/src/main/res/**/*.xml
-!docs/**/*.xml
-!vendor/miniui/**/*.xml
-
-# Keep source design assets and test fixtures explicitly tracked
-!assets/icon.png
-!app/src/main/res/**/*.png
-!test/fixtures/**/*.txt
-!test/fixtures/**/*.md
+captures/
+screenshots/
+*.hprof

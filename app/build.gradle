@@ -30,7 +30,7 @@ android {
         targetSdk 30
         versionCode 4
         versionName '0.1.1'
-        testInstrumentationRunner 'android.test.InstrumentationTestRunner'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' }
     }
 
@@ -67,12 +67,23 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
     kotlinOptions { jvmTarget = '1.8' }
-    packaging { resources.excludes += ['META-INF/**'] }
+    packaging {
+        resources.excludes += [
+            'META-INF/AL2.0',
+            'META-INF/LGPL2.1',
+            'META-INF/DEPENDENCIES',
+            'META-INF/INDEX.LIST',
+            'META-INF/*.kotlin_module',
+            'META-INF/*.version',
+        ]
+    }
 }
 
 dependencies {
     implementation 'mini.ui:miniui-view:0.1.1'
     testImplementation 'junit:junit:4.13.2'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
 }
 
 tasks.register('verifyReleaseSigning') {

@@ -11,17 +11,25 @@
 
 ## 本地验证
 
+Linux / macOS：
+
+```bash
+./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+```
+
+Windows PowerShell：
+
 ```powershell
-.\gradlew.bat testDebugUnitTest assembleDebug
+.\gradlew.bat testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
 ```
 
 如已配置私有签名 keystore，可额外运行：
 
-```powershell
-.\gradlew.bat assembleRelease
+```bash
+./gradlew assembleRelease
 ```
 
-Debug 构建不需要 keystore。Release 签名配置见 [`docs/BUILDING.md`](docs/BUILDING.md)。
+推送与 PR 会自动触发 [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)。Debug 构建不需要 keystore。Release 签名配置见 [`docs/BUILDING.md`](docs/BUILDING.md)。
 
 ## Issue 报告
 

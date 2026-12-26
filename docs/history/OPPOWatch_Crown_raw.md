@@ -5,7 +5,7 @@
 本记录基于已连接的 OPPO Watch 设备实测：
 
 - Model：`OWW211`
-- ADB serial：`cf5c164e`
+- ADB serial：`<REDACTED>`
 - Android 输入设备：`/dev/input/event2`
 - 输入设备名称：`pixart_pat9125`
 
