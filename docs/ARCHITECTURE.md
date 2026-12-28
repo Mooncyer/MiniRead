@@ -4,8 +4,8 @@
 
 当前应用使用原生 Android View 和 Activity 管理页面及交互，界面基于固定版本 MiniUI `0.1.3` 组件（`vendor/miniui/`），核心模块位于 `app/src/main/java/mini/read/`：
 
-- **MainActivity**：管理目录/文件夹、设置、EPUB 章节列表、阅读与操作页状态机；处理系统文件打开、存储权限、深浅主题、横滑手势、Generic Motion 表冠事件、生命周期草稿保存、异步编辑保存与 `MiniTransitions` 页面转场。
-- **MiniReadUi**：对接 MiniUI `0.1.3` 的 `column()`、`scroll()`、`header()`（原生截断与 `onTitleClick` 水波纹）、`itemRow()`（书架图标行）、`textField()` 与无描边 `CARD` `dialog()`（重命名弹窗与系统合成器窗口动画），并在矩形屏上维持标题 `spaceMd` 左右留白对齐；浅色模式保留 `AppTheme.LightWidgets` 以兼容原生 `EditText` 编辑选区手柄。
+- **MainActivity**：管理目录/文件夹、设置、EPUB 章节列表、阅读与操作页状态机；处理系统文件打开、存储权限、深色/浅色/跟随系统主题（`uiMode` 实时监听）、新建 `.txt`/`.md` 选择框、横滑手势、Generic Motion 表冠事件、生命周期草稿保存、异步编辑保存与 `MiniTransitions` 页面转场。
+- **MiniReadUi**：对接 MiniUI `0.1.3` 的 `column()`、`scroll()`、`header()`（原生截断与 `onTitleClick` 水波纹）、`itemRow()`（书架图标行）、`textField()` 与无描边 `CARD` `dialog()`（重命名弹窗、新建文档类型选择框与系统合成器窗口动画），并在矩形屏上维持标题 `spaceMd` 左右留白对齐；按当前主题显式包裹 `AppTheme.DarkWidgets` / `AppTheme.LightWidgets` 以兼容系统 `uiMode` 与应用内手动主题分离。
 - **DocumentFiles / ReadingPrefKeys / DocumentSorting**：提供 `.txt`/`.md`/`.epub` 文件名清洗、原子唯一文件创建、目录间安全移动（`moveFileToDirectory`）、文件夹与文档统一排序（`LAST_OPENED` 下文件夹参与排序，其余模式未置顶文件夹置底，置顶优先），以及普通文档键与动态 EPUB 章节键（`\u0000` 分隔）的批量迁移与删除清理。
 - **EpubBook / EpubParser / EpubChapterParser / EpubZip**：零第三方依赖的纯 Kotlin EPUB 2/3 解析器与流式 XHTML 词法分析器。无外部 DTD/XXE 风险，容忍未闭合 HTML 标签并解码常用命名与数字实体；校验 ZIP 路径防穿越与解压体积上限；识别 DRM（同时允许无害的字体混淆）；将章节正文按约 12 KiB 段落边界分块并统计精确 Unicode code-point 总数；插图（`<img>` 及 SVG `<image>`）转换为可点击占位超链接，避免在手表内存内解码位图。
 - **EpubRenderer / EpubImageProvider**：将解析后的 `EpubChunk` 渲染为带样式与 `CallbackSpan` / `SafeUrlSpan` 的 `SpannableStringBuilder`；通过约 60 行只读 `ContentProvider`（authority 为 `${applicationId}.epubimages`）安全导出单张缓存插图给外部应用查看，零新增 `androidx.core` 依赖。

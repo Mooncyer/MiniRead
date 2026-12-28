@@ -1,5 +1,15 @@
 <resources>
-    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+    <style name="AppTheme.Day" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#F5F7FA</item>
+        <item name="android:windowBackground">#F5F7FA</item>
+        <item name="android:colorAccent">#2456A1</item>
+        <item name="android:statusBarColor">#F5F7FA</item>
+    </style>
+
+    <style name="AppTheme.Night" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowLightStatusBar">false</item>
@@ -9,7 +19,14 @@
         <item name="android:statusBarColor">#000000</item>
     </style>
 
-    <!-- Native input and selection controls follow the matching MiniUI accent. -->
+    <style name="AppTheme" parent="AppTheme.Day" />
+
+    <!-- Native input and selection controls follow the matching MiniUI theme regardless of system uiMode. -->
+    <style name="AppTheme.DarkWidgets" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#A1C4FD</item>
+    </style>
+
     <style name="AppTheme.LightWidgets" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#2456A1</item>

@@ -12,6 +12,8 @@
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false">
         <uses-library android:name="com.google.android.wearable" android:required="false" />
+        <!-- Declare native dark mode handling so OEM ROMs (e.g. MIUI/HyperOS) do not force-invert the app. -->
+        <meta-data android:name="force_dark_google" android:value="true" />
         <provider
             android:name=".EpubImageProvider"
             android:authorities="${applicationId}.epubimages"
@@ -19,7 +21,7 @@
             android:grantUriPermissions="true" />
         <activity
             android:name=".MainActivity"
-            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:configChanges="keyboardHidden|orientation|screenSize|uiMode"
             android:exported="true"
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize">

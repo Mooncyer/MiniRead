@@ -21,8 +21,11 @@ import kotlin.math.roundToInt
 
 internal class MiniReadUi(context: Context, dark: Boolean) {
     val tokens = if (dark) MiniTokens.Dark else MiniTokens.Light
-    // Retain LightWidgets theme wrapper for native EditText selection handles in light mode.
-    val widgetContext = if (dark) context else ContextThemeWrapper(context, R.style.AppTheme_LightWidgets)
+    // Keep native selection handles and action modes aligned with MiniUI theme regardless of system uiMode.
+    val widgetContext = ContextThemeWrapper(
+        context,
+        if (dark) R.style.AppTheme_DarkWidgets else R.style.AppTheme_LightWidgets,
+    )
     val components = MiniUi(widgetContext, tokens)
     private val d = tokens.dimensions
     private val c = tokens.colors
@@ -126,6 +129,17 @@ internal class MiniReadUi(context: Context, dark: Boolean) {
             style = MiniConfirmStyle.CARD,
         ).also { dialogRef[0] = it }
     }
+
+    fun newDocumentTypeDialog(onSelect: (extension: String) -> Unit): Dialog =
+        components.dialog(
+            title = widgetContext.getString(R.string.new_document),
+            actions = listOf(
+                MiniAction(label = ".txt", style = MiniButtonStyle.PRIMARY) { onSelect("txt") },
+                MiniAction(label = ".md", style = MiniButtonStyle.SECONDARY) { onSelect("md") },
+                MiniAction(label = widgetContext.getString(R.string.cancel), style = MiniButtonStyle.SECONDARY) {},
+            ),
+            style = MiniConfirmStyle.CARD,
+        )
 
     private fun dp(value: Int): Int = (value * widgetContext.resources.displayMetrics.density).roundToInt()
 }

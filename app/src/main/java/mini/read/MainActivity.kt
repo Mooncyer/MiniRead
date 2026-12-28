@@ -8,6 +8,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -18,6 +19,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.method.LinkMovementMethod
 import android.view.Gravity
@@ -90,6 +92,15 @@ class MainActivity : Activity() {
     private enum class Screen { DIRECTORY, SETTINGS, EPUB_CHAPTERS, READER, ACTIONS }
     private enum class ActionOrigin { DIRECTORY, EPUB_CHAPTERS, READER, EDITOR }
     private enum class NavTransition { PUSH, POP, FADE }
+    private enum class ThemeMode(val prefValue: String) {
+        DARK("dark"),
+        LIGHT("light"),
+        SYSTEM("system");
+
+        companion object {
+            fun fromPref(value: String?): ThemeMode? = values().firstOrNull { it.prefValue == value }
+        }
+    }
 
     private lateinit var root: FrameLayout
     private lateinit var prefs: SharedPreferences
@@ -106,6 +117,7 @@ class MainActivity : Activity() {
     private var epubReturnDirectory: File? = null
     private var actionTargetFolder: File? = null
     private var readerGeneration = 0L
+    private var themeMode = ThemeMode.DARK
     private var darkMode = true
     private var activeFile: File? = null
     private var activeReader: FilePageReader? = null
@@ -155,6 +167,7 @@ class MainActivity : Activity() {
     private val importRequestCode = 42
     private val draftMaxBytes = 4_000_000L
     private val sortModePrefKey = "doc_sort_mode"
+    private val themeModePrefKey = "theme_mode"
     private val releasesUrl = "https://github.com/Mooncyer/MiniRead/releases"
 
     private lateinit var ui: MiniReadUi
@@ -175,8 +188,12 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("miniread", MODE_PRIVATE)
-        darkMode = prefs.getBoolean("dark_mode", true)
+        themeMode = loadThemeMode()
+        darkMode = resolveDarkMode(themeMode, resources.configuration)
         ui = MiniReadUi(this, darkMode)
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.decorView.isForceDarkAllowed = false
+        }
         root = FrameLayout(this)
         root.setBackgroundColor(colors.background)
         setContentView(root)
@@ -796,7 +813,7 @@ class MainActivity : Activity() {
         val body = ui.column()
         val components = ui.components
         body.addView(components.button(getString(R.string.import_document)) { launchImporter() })
-        body.addView(components.button(getString(R.string.new_document), MiniButtonStyle.SECONDARY) { createNewDocument() })
+        body.addView(components.button(getString(R.string.new_document), MiniButtonStyle.SECONDARY) { showNewDocumentDialog() })
         body.addView(components.seekRow(
             getString(R.string.font_label), 0..12, prefs.getInt("font_size", 4),
             valueText = { fontSizeSp(it).toInt().toString() },
@@ -806,14 +823,26 @@ class MainActivity : Activity() {
         ) { prefs.edit().putInt("crown_sensitivity", it).apply() })
 
         val themeRow = LinearLayout(ui.widgetContext)
-        listOf(true to R.string.dark_mode, false to R.string.light_mode).forEach { (isDark, label) ->
-            val selected = darkMode == isDark
+        val themeOptions = listOf(
+            ThemeMode.DARK to R.string.dark_mode,
+            ThemeMode.LIGHT to R.string.light_mode,
+            ThemeMode.SYSTEM to R.string.follow_system,
+        )
+        themeOptions.forEachIndexed { index, (mode, label) ->
+            val selected = themeMode == mode
             val style = if (selected) MiniButtonStyle.PRIMARY else MiniButtonStyle.SECONDARY
-            val button = components.button(getString(label), style) { setDarkMode(isDark) }.apply {
+            val button = components.button(getString(label), style) { setThemeMode(mode) }.apply {
                 isSelected = selected
+                minimumWidth = 0
+                minWidth = 0
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                val padX = ui.tokens.dimensions.spaceXs.dp()
+                val padY = ui.tokens.dimensions.spaceSm.dp()
+                setPaddingRelative(padX, padY, padX, padY)
             }
             themeRow.addView(button, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
-                if (!isDark) marginStart = ui.tokens.dimensions.spaceXs.dp()
+                if (index > 0) marginStart = ui.tokens.dimensions.spaceXs.dp()
             })
         }
         body.addView(themeRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -1290,8 +1319,45 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun setDarkMode(value: Boolean) {
-        if (darkMode == value) return
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (themeMode == ThemeMode.SYSTEM) {
+            val resolvedDark = resolveDarkMode(ThemeMode.SYSTEM, newConfig)
+            if (resolvedDark != darkMode) {
+                applyResolvedTheme(resolvedDark)
+            }
+        }
+    }
+
+    private fun loadThemeMode(): ThemeMode {
+        ThemeMode.fromPref(prefs.getString(themeModePrefKey, null))?.let { return it }
+        return if (prefs.getBoolean("dark_mode", true)) ThemeMode.DARK else ThemeMode.LIGHT
+    }
+
+    private fun resolveDarkMode(mode: ThemeMode, config: Configuration): Boolean = when (mode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM ->
+            (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    private fun setThemeMode(mode: ThemeMode) {
+        if (themeMode == mode) return
+        themeMode = mode
+        val resolvedDark = resolveDarkMode(mode, resources.configuration)
+        prefs.edit()
+            .putString(themeModePrefKey, mode.prefValue)
+            .putBoolean("dark_mode", resolvedDark)
+            .apply()
+        if (resolvedDark != darkMode) {
+            applyResolvedTheme(resolvedDark)
+        } else if (screen == Screen.SETTINGS) {
+            val settingsScrollY = activeScrollView?.scrollY ?: 0
+            showSettings(settingsScrollY, NavTransition.FADE)
+        }
+    }
+
+    private fun applyResolvedTheme(value: Boolean) {
         val settingsScrollY = if (screen == Screen.SETTINGS) activeScrollView?.scrollY ?: 0 else 0
         if (editorMode) {
             editor?.let {
@@ -2377,10 +2443,19 @@ class MainActivity : Activity() {
         startActivityForResult(intent, importRequestCode)
     }
 
-    private fun createNewDocument() {
+    private fun showNewDocumentDialog() {
+        val dialog = ui.newDocumentTypeDialog { extension ->
+            createNewDocument(extension)
+        }
+        showTrackedDialog(dialog)
+    }
+
+    private fun createNewDocument(extension: String) {
         if (fileOperationRunning) return
         fileOperationRunning = true
-        val defaultName = getString(R.string.new_document_default_name) + ".txt"
+        val safeExt = if (extension == "md") "md" else "txt"
+        val baseNameRes = if (safeExt == "md") R.string.new_markdown_default_name else R.string.new_document_default_name
+        val defaultName = getString(baseNameRes) + ".$safeExt"
         executor.execute {
             val result = runCatching {
                 DocumentFiles.createUniqueFile(rootDirectory, defaultName)
