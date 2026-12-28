@@ -2,6 +2,7 @@
     <string name="app_name">笔记</string>
     <string name="settings">设置</string>
     <string name="reading">阅读</string>
+    <string name="back">返回</string>
     <string name="import_document">导入文档</string>
     <string name="new_document">新建文档</string>
     <string name="dark_mode">深色</string>
@@ -18,7 +19,7 @@
     <string name="rename_hint">文档名称</string>
     <string name="empty">暂无文档</string>
     <string name="permission_needed">请授予存储权限以管理笔记文件夹。</string>
-    <string name="file_type_error">仅支持 .txt 和 .md 文件</string>
+    <string name="file_type_error">仅支持 .txt、.md 和 .epub 文件</string>
     <string name="storage_error">文件操作失败</string>
     <string name="read_error">文档读取失败</string>
     <string name="exit_app">退出应用</string>
@@ -43,4 +44,27 @@
     <string name="pinned_to_top">已置顶</string>
     <string name="unpinned">已取消置顶</string>
     <string name="pinned_badge">置顶</string>
+    <string name="bookshelf">书架</string>
+    <string name="folder_item_count">文件夹  ·  %1$d</string>
+    <string name="bookshelf_empty">书架为空</string>
+    <string name="bookshelf_empty_hint">在文档操作页选择「放入书架」即可添加。</string>
+    <string name="add_to_bookshelf">放入书架</string>
+    <string name="remove_from_bookshelf">移出书架</string>
+    <string name="moved_to_bookshelf">已放入书架</string>
+    <string name="removed_from_bookshelf">已移出书架</string>
+    <string name="epub_chapter_fallback">第 %1$d 章</string>
+    <string name="epub_continue_reading">继续阅读</string>
+    <string name="epub_last_read_badge">上次阅读</string>
+    <string name="epub_prev_chapter">上一章</string>
+    <string name="epub_next_chapter">下一章</string>
+    <string name="epub_empty">未找到可读章节</string>
+    <string name="epub_drm_error">暂不支持受 DRM 保护的 EPUB</string>
+    <string name="epub_too_large">章节内容过大（超过 4 MB）</string>
+    <string name="epub_parse_error">EPUB 文件读取失败</string>
+    <string name="epub_illustration">插图</string>
+    <string name="epub_illustration_labeled">插图：%1$s</string>
+    <string name="epub_cover_image">封面图片</string>
+    <string name="epub_image_open_error">无法打开此插图</string>
+    <string name="epub_image_not_found">未在书籍中找到此插图</string>
+    <string name="epub_chapter_not_found">未在书籍中找到此章节</string>
 </resources>

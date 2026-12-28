@@ -28,7 +28,15 @@ class DocumentFilesTest {
     }
 
     @Test
-    fun externalTempExtensionPreservesMarkdown() {
+    fun supportedNamesAndExternalTempExtensionIncludeEpub() {
+        assertTrue(DocumentFiles.isSupportedDocumentName("notes.txt"))
+        assertTrue(DocumentFiles.isSupportedDocumentName("README.MD"))
+        assertTrue(DocumentFiles.isSupportedDocumentName("novel.EPUB"))
+        assertFalse(DocumentFiles.isSupportedDocumentName("book.pdf"))
+        assertTrue(DocumentFiles.isEpubName("book.epub"))
+        assertFalse(DocumentFiles.isEpubName("book.txt"))
+
+        assertEquals("epub", DocumentFiles.resolveExternalTempExtension("book.EPUB"))
         assertEquals("md", DocumentFiles.resolveExternalTempExtension("README.MD"))
         assertEquals("md", DocumentFiles.resolveExternalTempExtension("notes.md"))
         assertEquals("txt", DocumentFiles.resolveExternalTempExtension("book.txt"))
@@ -59,6 +67,28 @@ class DocumentFilesTest {
     }
 
     @Test
+    fun moveFileToDirectoryHandlesSameDirAndCollision() {
+        val root = Files.createTempDirectory("miniread-shelf").toFile()
+        try {
+            val shelf = root.resolve(DocumentFiles.BOOKSHELF_DIR_NAME).apply { mkdirs() }
+            val doc = root.resolve("story.txt").apply { writeText("hello") }
+            val existing = shelf.resolve("story.txt").apply { writeText("older") }
+            assertTrue(existing.isFile)
+
+            val moved = DocumentFiles.moveFileToDirectory(doc, shelf)
+            assertEquals("story (2).txt", moved.name)
+            assertEquals(shelf.canonicalFile, moved.parentFile)
+            assertEquals("hello", moved.readText())
+            assertFalse(doc.exists())
+
+            val sameDir = DocumentFiles.moveFileToDirectory(moved, shelf)
+            assertEquals(moved.canonicalFile, sameDir.canonicalFile)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun sanitizeDocumentBaseNameRejectsEmptyAndPathSeparators() {
         assertEquals("", DocumentFiles.sanitizeDocumentBaseName("   ", "txt"))
         assertEquals("", DocumentFiles.sanitizeDocumentBaseName("..", "txt"))
@@ -66,7 +96,9 @@ class DocumentFilesTest {
     }
 
     @Test
-    fun readingPreferenceMigrationCopiesAllKeysAndRemovesOldKeys() {
+    fun readingPreferenceMigrationCopiesStaticAndDynamicEpubKeys() {
+        val oldBook = "/dir/a.epub"
+        val newBook = "/dir/BookShelf/a.epub"
         val store = mutableMapOf<String, Any>(
             ReadingPrefKeys.progress("/dir/a.txt") to 1234L,
             ReadingPrefKeys.scrollRatio("/dir/a.txt") to 0.5f,
@@ -74,7 +106,13 @@ class DocumentFilesTest {
             ReadingPrefKeys.jumpByte("/dir/a.txt") to 1300L,
             ReadingPrefKeys.pinnedAt("/dir/a.txt") to 777L,
             ReadingPrefKeys.lastOpened("/dir/a.txt") to 888L,
-            // Stale entry on target should be cleared if source lacked a key.
+            ReadingPrefKeys.epubLastChapter(oldBook) to "OEBPS/ch2.xhtml",
+            ReadingPrefKeys.epubChapterChar(oldBook, "OEBPS/ch1.xhtml") to 450L,
+            ReadingPrefKeys.epubChapterTotal(oldBook, "OEBPS/ch1.xhtml") to 1000L,
+            ReadingPrefKeys.epubChapterChar(oldBook, "OEBPS/ch2.xhtml") to 20L,
+            ReadingPrefKeys.epubChapterTotal(oldBook, "OEBPS/ch2.xhtml") to 800L,
+            // Stale entry on target should be cleared if source lacked a matching key.
+            ReadingPrefKeys.epubChapterChar(newBook, "OEBPS/stale.xhtml") to 99L,
             ReadingPrefKeys.jumpByte("/dir/c.txt") to 999L,
             ReadingPrefKeys.pinnedAt("/dir/c.txt") to 555L,
             ReadingPrefKeys.progress("/dir/c.txt") to 100L,
@@ -95,11 +133,30 @@ class DocumentFilesTest {
         for (oldKey in ReadingPrefKeys.allDocumentKeysFor("/dir/a.txt")) {
             assertNull(store[oldKey])
         }
-        // Edit progress reset list must never include pin or last-opened metadata.
         assertFalse(ReadingPrefKeys.allFor("/dir/b.txt").contains(ReadingPrefKeys.pinnedAt("/dir/b.txt")))
         assertFalse(ReadingPrefKeys.allFor("/dir/b.txt").contains(ReadingPrefKeys.lastOpened("/dir/b.txt")))
 
-        // Source with only progress key clears stale jump-byte and pinned-at on destination.
+        ReadingPrefKeys.migrate(
+            oldPath = oldBook,
+            newPath = newBook,
+            readValue = { store[it] },
+            writeValue = { k, v -> store[k] = v },
+            removeKey = { store.remove(it) },
+            existingKeys = store.keys,
+        )
+        assertEquals("OEBPS/ch2.xhtml", store[ReadingPrefKeys.epubLastChapter(newBook)])
+        assertEquals(450L, store[ReadingPrefKeys.epubChapterChar(newBook, "OEBPS/ch1.xhtml")])
+        assertEquals(1000L, store[ReadingPrefKeys.epubChapterTotal(newBook, "OEBPS/ch1.xhtml")])
+        assertEquals(20L, store[ReadingPrefKeys.epubChapterChar(newBook, "OEBPS/ch2.xhtml")])
+        assertEquals(800L, store[ReadingPrefKeys.epubChapterTotal(newBook, "OEBPS/ch2.xhtml")])
+        assertNull(store[ReadingPrefKeys.epubLastChapter(oldBook)])
+        assertNull(store[ReadingPrefKeys.epubChapterChar(oldBook, "OEBPS/ch1.xhtml")])
+        assertNull(store[ReadingPrefKeys.epubChapterChar(newBook, "OEBPS/stale.xhtml")])
+
+        val removalKeys = ReadingPrefKeys.keysForRemoval(newBook, store.keys)
+        assertTrue(removalKeys.contains(ReadingPrefKeys.epubChapterChar(newBook, "OEBPS/ch1.xhtml")))
+        assertTrue(removalKeys.contains(ReadingPrefKeys.epubLastChapter(newBook)))
+
         store[ReadingPrefKeys.progress("/dir/d.txt")] = 42L
         ReadingPrefKeys.migrate(
             oldPath = "/dir/d.txt",

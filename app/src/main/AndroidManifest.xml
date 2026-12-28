@@ -12,6 +12,11 @@
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false">
         <uses-library android:name="com.google.android.wearable" android:required="false" />
+        <provider
+            android:name=".EpubImageProvider"
+            android:authorities="${applicationId}.epubimages"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <activity
             android:name=".MainActivity"
             android:configChanges="keyboardHidden|orientation|screenSize"
@@ -31,6 +36,7 @@
                 <data android:mimeType="text/plain" />
                 <data android:mimeType="text/markdown" />
                 <data android:mimeType="text/x-markdown" />
+                <data android:mimeType="application/epub+zip" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -44,6 +50,21 @@
                 <data android:pathPattern=".*\\.md" />
                 <data android:pathPattern=".*\\.TXT" />
                 <data android:pathPattern=".*\\.MD" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.epub" />
+                <data android:pathPattern=".*\\..*\\.epub" />
+                <data android:pathPattern=".*\\..*\\..*\\.epub" />
+                <data android:pathPattern=".*\\.EPUB" />
+                <data android:pathPattern=".*\\..*\\.EPUB" />
+                <data android:pathPattern=".*\\..*\\..*\\.EPUB" />
             </intent-filter>
         </activity>
     </application>

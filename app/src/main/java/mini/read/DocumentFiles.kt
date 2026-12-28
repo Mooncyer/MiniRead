@@ -1,6 +1,8 @@
 package mini.read
 
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Locale
 
@@ -11,6 +13,17 @@ internal object ReadingPrefKeys {
     const val JUMP_BYTE_PREFIX = "jump-byte:"
     const val PINNED_AT_PREFIX = "pinned-at:"
     const val LAST_OPENED_PREFIX = "last-opened:"
+    const val EPUB_LAST_CHAPTER_PREFIX = "epub-last-chapter:"
+    const val EPUB_CH_CHAR_PREFIX = "epub-ch-char:"
+    const val EPUB_CH_SCROLL_PREFIX = "epub-ch-scroll:"
+    const val EPUB_CH_TOTAL_PREFIX = "epub-ch-total:"
+    const val EPUB_KEY_SEPARATOR = '\u0000'
+
+    private val EPUB_DYNAMIC_PREFIXES = listOf(
+        EPUB_CH_CHAR_PREFIX,
+        EPUB_CH_SCROLL_PREFIX,
+        EPUB_CH_TOTAL_PREFIX,
+    )
 
     fun progress(path: String): String = PROGRESS_PREFIX + path
     fun scrollRatio(path: String): String = SCROLL_RATIO_PREFIX + path
@@ -18,6 +31,10 @@ internal object ReadingPrefKeys {
     fun jumpByte(path: String): String = JUMP_BYTE_PREFIX + path
     fun pinnedAt(path: String): String = PINNED_AT_PREFIX + path
     fun lastOpened(path: String): String = LAST_OPENED_PREFIX + path
+    fun epubLastChapter(path: String): String = EPUB_LAST_CHAPTER_PREFIX + path
+    fun epubChapterChar(path: String, href: String): String = "$EPUB_CH_CHAR_PREFIX$path$EPUB_KEY_SEPARATOR$href"
+    fun epubChapterScroll(path: String, href: String): String = "$EPUB_CH_SCROLL_PREFIX$path$EPUB_KEY_SEPARATOR$href"
+    fun epubChapterTotal(path: String, href: String): String = "$EPUB_CH_TOTAL_PREFIX$path$EPUB_KEY_SEPARATOR$href"
 
     /** Reading progress keys cleared when a document's content is overwritten. */
     fun allFor(path: String): List<String> = listOf(
@@ -33,16 +50,27 @@ internal object ReadingPrefKeys {
         lastOpened(path),
     )
 
-    /** All per-document preference keys migrated on rename and removed on deletion. */
-    fun allDocumentKeysFor(path: String): List<String> = allFor(path) + metaFor(path)
+    /** Static per-document preference keys migrated on rename/move and removed on deletion. */
+    fun allDocumentKeysFor(path: String): List<String> = allFor(path) + metaFor(path) + epubLastChapter(path)
 
-    /** Copies progress and metadata entries from [oldPath] to [newPath] and deletes the old entries. */
+    /** Returns all static and dynamic per-chapter keys belonging to [path]. */
+    fun keysForRemoval(path: String, existingKeys: Collection<String>): List<String> {
+        val result = LinkedHashSet<String>()
+        result.addAll(allDocumentKeysFor(path))
+        for (key in existingKeys) {
+            if (isDynamicKeyFor(key, path) != null) result.add(key)
+        }
+        return result.toList()
+    }
+
+    /** Copies progress, metadata, and per-chapter EPUB entries from [oldPath] to [newPath] and deletes old entries. */
     fun migrate(
         oldPath: String,
         newPath: String,
         readValue: (String) -> Any?,
         writeValue: (String, Any) -> Unit,
         removeKey: (String) -> Unit,
+        existingKeys: Collection<String> = emptyList(),
     ) {
         if (oldPath == newPath) return
         val oldKeys = allDocumentKeysFor(oldPath)
@@ -58,21 +86,97 @@ internal object ReadingPrefKeys {
             }
             removeKey(oldKey)
         }
+        if (existingKeys.isEmpty()) return
+        val snapshot = existingKeys.toList()
+        // Clear any stale dynamic chapter entries at destination before migrating source entries.
+        val migratedDestKeys = HashSet<String>()
+        for (key in snapshot) {
+            val match = isDynamicKeyFor(key, oldPath) ?: continue
+            val (prefix, href) = match
+            val destKey = "$prefix$newPath$EPUB_KEY_SEPARATOR$href"
+            val value = readValue(key)
+            if (value != null) {
+                writeValue(destKey, value)
+                migratedDestKeys.add(destKey)
+            }
+            removeKey(key)
+        }
+        for (key in snapshot) {
+            if (isDynamicKeyFor(key, newPath) != null && !migratedDestKeys.contains(key)) {
+                removeKey(key)
+            }
+        }
+    }
+
+    private fun isDynamicKeyFor(key: String, path: String): Pair<String, String>? {
+        for (prefix in EPUB_DYNAMIC_PREFIXES) {
+            val fullPrefix = "$prefix$path$EPUB_KEY_SEPARATOR"
+            if (key.startsWith(fullPrefix)) {
+                return prefix to key.substring(fullPrefix.length)
+            }
+        }
+        return null
     }
 }
 
 internal object DocumentFiles {
+    const val BOOKSHELF_DIR_NAME = "BookShelf"
     private val INVALID_CHARS = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
     private const val MAX_FILE_NAME_BYTES = 200
     private val UNIQUE_LOCK = Any()
 
+    fun isEpubName(name: String): Boolean =
+        name.lowercase(Locale.US).endsWith(".epub")
+
     fun isSupportedDocumentName(name: String): Boolean {
         val lower = name.lowercase(Locale.US)
-        return lower.endsWith(".txt") || lower.endsWith(".md")
+        return lower.endsWith(".txt") || lower.endsWith(".md") || lower.endsWith(".epub")
     }
 
-    fun resolveExternalTempExtension(displayName: String?): String =
-        if (displayName?.trim()?.lowercase(Locale.US)?.endsWith(".md") == true) "md" else "txt"
+    fun resolveExternalTempExtension(displayName: String?): String {
+        val lower = displayName?.trim()?.lowercase(Locale.US).orEmpty()
+        return when {
+            lower.endsWith(".epub") -> "epub"
+            lower.endsWith(".md") -> "md"
+            else -> "txt"
+        }
+    }
+
+    /**
+     * Moves [source] into [targetDir], avoiding name collisions. Falls back to atomic
+     * copy-then-delete if [File.renameTo] fails.
+     */
+    fun moveFileToDirectory(source: File, targetDir: File): File {
+        if (!source.isFile) throw IOException("Source file does not exist")
+        if (!targetDir.exists() && !targetDir.mkdirs() && !targetDir.exists()) {
+            throw IOException("Unable to create target directory")
+        }
+        val sourceCanonical = source.canonicalFile
+        val targetDirCanonical = targetDir.canonicalFile
+        if (sourceCanonical.parentFile == targetDirCanonical) return sourceCanonical
+        val target = uniqueFile(targetDirCanonical, source.name)
+        val renamed = source.renameTo(target)
+        if (renamed || (target.exists() && !source.exists())) return target
+
+        val temp = File(targetDirCanonical, ".${target.name}.${System.nanoTime()}.part")
+        return try {
+            FileInputStream(source).use { input ->
+                FileOutputStream(temp).use { output -> input.copyTo(output, 32 * 1024) }
+            }
+            if (!temp.renameTo(target)) {
+                temp.delete()
+                throw IOException("Unable to finalize moved file")
+            }
+            if (!source.delete() && source.exists()) {
+                target.delete()
+                throw IOException("Unable to remove source file after copy")
+            }
+            target
+        } catch (ex: Exception) {
+            temp.delete()
+            throw ex
+        }
+    }
 
     /**
      * Strips path segments, control characters, and leading dots so provider-supplied

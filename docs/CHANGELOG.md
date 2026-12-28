@@ -1,5 +1,13 @@
 # 变更记录
 
+## 0.2.0-Beta
+
+- **MiniUI 0.1.3、依赖与工具链对齐**：更新内置 `vendor/miniui/` 至 `0.1.3`（`schemaVersion: 2` tokens 与 `-sources.jar`/校验和）；升级 Gradle Wrapper `9.9.4`、AGP `9.5.3`（Built-in Kotlin）、Kotlin `2.5.0`、`compileSdk 36` 及 AndroidX Test（`runner 1.7.0`、`ext:junit 1.3.0`）。重构 `MiniReadUi.kt` 复用 `column`、`scroll`、`scrollPage`、`header`（原生截断与 `onTitleClick`）、`itemRow`、`textField` 与无描边 `CARD` `dialog`；`MainActivity.kt` 页面切换迁入 `MiniTransitions`（`pushHorizontal`/`popHorizontal`/`enterFadeSlide`），修复重叠过渡与表冠误滚旧视图隐患。
+- **ABI 编译拆分与流程规范**：`app/build.gradle` 启用 `splits.abi`（`armeabi-v7a`、`arm64-v8a`、`universal`），三个安装包共用 `versionCode 6`（无 `.so` 原生库）；升级 `.github/workflows/build-apk.yml`（SDK 36、最新 Actions 主版本、`*-Beta` 分支强制校验签名、三包逐一验签与 `SHA256SUMS.txt`）并同步更新构建、维护、需求与架构文档。
+- **书架功能**：自动创建 `/storage/emulated/0/MiniRead/BookShelf/`；主页新增「书架」文件夹行（可复用二级文件夹架构），点按进入书架、左向右滑/返回/点标题回主页；排序遵守「最近阅读」参与排序、其余模式置底且支持置顶/取消置顶；文档操作页新增「放入书架 / 移出书架」（同步迁移全部进度、元信息与 EPUB 章节键），修复书架内重命名逃回根目录问题。
+- **轻量原生 `.epub` 支持**：零新增第三方依赖实现纯 Kotlin EPUB 2/3 解析（`EpubBook.kt`：防路径穿越、解压限额、DRM 校验、流式 XHTML 词法解析与实体解码、按 12 KiB 分块）；点按 `.epub` 进入章节二级界面（支持「继续阅读」与已读百分比展示）；每一章阅读进度独立保存、断点续读，且操作页始终显示并支持表冠调整进度；支持章节末尾/操作页「上一章 / 下一章」与内部章节跳链；不内联渲染插图，插图以超链接经只读 `EpubImageProvider`（`content://`）调用外部应用打开并预先落盘进度；`.epub` 不可编辑；注册 `.epub` 为打开方式并在「导入文档」中可选。
+- **测试**：扩展 `DocumentFilesTest`、`DocumentSortingTest` 与 `MiniReadInstrumentedTest`，新增 `EpubParserTest`。
+
 ## 0.1.2
 
 - **检查更新入口**：设置页底部新增版本号提示与「检查更新」按钮，调用系统浏览器打开 GitHub Releases（不申请网络权限，无浏览器安全兜底）。

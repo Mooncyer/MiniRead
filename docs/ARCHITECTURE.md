@@ -2,41 +2,37 @@
 
 ## 模块边界
 
-当前应用使用原生 Android View 和 Activity 管理页面及交互，界面基于固定版本 MiniUI `0.1.1` 组件，核心模块位于 `app/src/main/java/mini/read/`：
+当前应用使用原生 Android View 和 Activity 管理页面及交互，界面基于固定版本 MiniUI `0.1.3` 组件（`vendor/miniui/`），核心模块位于 `app/src/main/java/mini/read/`：
 
-- **MainActivity**：管理目录、设置、阅读、文档操作等页面状态；处理系统文件打开、权限、主题、手势、Generic Motion 表冠事件、生命周期草稿保存与异步编辑保存。
-- **MiniReadUi**：将 MiniUI `0.1.1` 的深浅主题、页容器、标题（补充矩形屏水平留白与截断）、文档行、按钮、滑块和确认框接入手表页面；重命名弹窗同步对齐圆屏安全留白。
-- **DocumentFiles / ReadingPrefKeys / DocumentSorting**：提供文件名清洗（防路径穿越、控制字符与字节超限）、原子唯一文件创建、外部临时文件扩展名保留、4 种文档排序与置顶规则（`Collator` 自然排序），以及阅读进度键与元信息键（置顶/最近打开）的分离清理和重命名迁移。
-- **FilePageReader / Utf8CharacterIndex / TextCharacterIndex**：随机访问文件读取器，单次操作复用 `RandomAccessFile` 句柄，按约 12 KiB UTF-8 窗口读取并优先在换行边界切页，避免畸形连续字节退化为 1 字节/页；UTF-8 字符索引在查询前校验文件长度未变化；`TextCharacterIndex` 为 `<= 4 MB` 内存编辑草稿提供带检查点的 Unicode code-point 映射。
-- **MarkdownRenderer / MarkdownParser**：预编译正则，行内代码优先分词，`snake_case` 安全斜体，支持 ```` ``` ```` 与 `~~~` 跨页围栏追踪，使用 `SafeUrlSpan` 捕获无浏览器设备的 `ActivityNotFoundException`。
-- **SharedPreferences**：存储主题、阅读字号、表冠灵敏度、每个文档的字节偏移和页内滚动比例（滚动期间 350 ms 防抖，抬手/暂停/切页立即落盘）。
+- **MainActivity**：管理目录/文件夹、设置、EPUB 章节列表、阅读与操作页状态机；处理系统文件打开、存储权限、深浅主题、横滑手势、Generic Motion 表冠事件、生命周期草稿保存、异步编辑保存与 `MiniTransitions` 页面转场。
+- **MiniReadUi**：对接 MiniUI `0.1.3` 的 `column()`、`scroll()`、`header()`（原生截断与 `onTitleClick` 水波纹）、`itemRow()`（书架图标行）、`textField()` 与无描边 `CARD` `dialog()`（重命名弹窗与系统合成器窗口动画），并在矩形屏上维持标题 `spaceMd` 左右留白对齐；浅色模式保留 `AppTheme.LightWidgets` 以兼容原生 `EditText` 编辑选区手柄。
+- **DocumentFiles / ReadingPrefKeys / DocumentSorting**：提供 `.txt`/`.md`/`.epub` 文件名清洗、原子唯一文件创建、目录间安全移动（`moveFileToDirectory`）、文件夹与文档统一排序（`LAST_OPENED` 下文件夹参与排序，其余模式未置顶文件夹置底，置顶优先），以及普通文档键与动态 EPUB 章节键（`\u0000` 分隔）的批量迁移与删除清理。
+- **EpubBook / EpubParser / EpubChapterParser / EpubZip**：零第三方依赖的纯 Kotlin EPUB 2/3 解析器与流式 XHTML 词法分析器。无外部 DTD/XXE 风险，容忍未闭合 HTML 标签并解码常用命名与数字实体；校验 ZIP 路径防穿越与解压体积上限；识别 DRM（同时允许无害的字体混淆）；将章节正文按约 12 KiB 段落边界分块并统计精确 Unicode code-point 总数；插图（`<img>` 及 SVG `<image>`）转换为可点击占位超链接，避免在手表内存内解码位图。
+- **EpubRenderer / EpubImageProvider**：将解析后的 `EpubChunk` 渲染为带样式与 `CallbackSpan` / `SafeUrlSpan` 的 `SpannableStringBuilder`；通过约 60 行只读 `ContentProvider`（authority 为 `${applicationId}.epubimages`）安全导出单张缓存插图给外部应用查看，零新增 `androidx.core` 依赖。
+- **FilePageReader / Utf8CharacterIndex / TextCharacterIndex**：针对 `.txt`/`.md` 的随机访问分页读取器（约 12 KiB UTF-8 窗口、跨页围栏追踪、单句柄复用）与 Unicode code-point 进度索引。
+- **MarkdownRenderer / MarkdownParser**：预编译正则，行内代码优先分词，`snake_case` 安全斜体，跨页围栏追踪，`SafeUrlSpan` 无浏览器兜底。
+- **SharedPreferences**：存储主题、阅读字号、表冠灵敏度、文档/文件夹置顶与最近打开时间、普通文档偏移/比例，以及 EPUB 上次阅读章节与各章独立字数/字符偏移。
 
 ## 页面与导航
 
-页面状态为 `DIRECTORY`、`SETTINGS`、`READER`、`ACTIONS`；操作页额外记录入口来源 `DIRECTORY`、`READER`、`EDITOR`，因此目录长按后的返回不会落入旧阅读页。
+页面状态为 `DIRECTORY`、`SETTINGS`、`EPUB_CHAPTERS`、`READER`、`ACTIONS`；操作页记录入口来源 `DIRECTORY`、`EPUB_CHAPTERS`、`READER`、`EDITOR`，并以 `actionTargetFolder` 区分文件夹长按操作（仅允许置顶/取消置顶）。
 
-- 目录 → 点文档 → 阅读。
-- 目录右向左 → 设置；设置左向右 → 目录。
-- 阅读右向左 → 当前文档操作；操作页左向右 → 阅读。
-- 编辑右向左 → 编辑操作（退出编辑、换行；返回时保留 `EditText` 与 Undo 栈）。
-- 编辑左向右 → 原子保存草稿并返回目录（编辑态已有文本选中时不抢占横滑）。
-- Activity 级 `dispatchTouchEvent` 统一处理空白区与文档行横滑；忽略 `INVISIBLE`/`GONE` 控件，保留按钮和滑块触摸。
+- 主页 `DIRECTORY`（`/MiniRead`）→ 点按「书架」→ 二级文件夹 `DIRECTORY`（`/MiniRead/BookShelf`）；左向右滑/返回/点标题回主页。
+- 主页 / 书架 → 点按 `.txt`/`.md` → `READER`；点按 `.epub` → `EPUB_CHAPTERS` → 点按章节 → `READER`。
+- 主页右向左 → `SETTINGS`；`SETTINGS` 左向右 → 主页。
+- `EPUB_CHAPTERS` 右向左 → 图书操作页（置顶、放入/移出书架、重命名、删除；无编辑；外部 `.epub` 仅「导入到笔记」）。
+- `READER`（`.txt`/`.md`）右向左 → 文档操作页；编辑右向左 → 编辑操作页；编辑左向右 → 原子保存草稿并返回当前目录。
+- `READER`（EPUB 章节）右向左 → 章节操作页（始终显示阅读进度并支持表冠调进度、上下章切换、置顶、放入/移出书架、重命名、删除；无编辑）。
+- 页面转场统一由 `mountPage()` 委托给 MiniUI `0.1.3` `MiniTransitions.pushHorizontal()`、`popHorizontal()` 与 `enterFadeSlide()`（自动尊重系统动画开关并清理重叠过渡中的旧视图）；`activeScrollView` 直接指向当前页面滚动视图，防止转场期间表冠误滚旧页面。
 
-## 大文档与断点续读
+## 断点续读与进度
 
-`FilePageReader` 使用文件字节偏移分页。阅读页一次保留前后相邻页，向下滚动到窗口底部时追加下一页，向上滚动到窗口顶部时插入上一页并在 `OnPreDrawListener` 中按新增内容高度补偿 `scrollY`，因此接缝不依赖整页替换。打开保存断点时，后台单句柄推进到目标页并建立页起点列表；UI 线程只接收当前窗口文本；磁盘读写在 `executor` 线程池中完成。页面切换通过新建/替换 `ScrollView` 与 `readerGeneration` 代次 token 隔离旧异步结果。诊断状态 `readerWindow first/current/last/scroll` 写在 `readerScroll.tag` 中，避免污染 TalkBack 的 `contentDescription`。
-
-编辑模式当前有 4 MB 文件上限，因为 `EditText` 使用内存中的可编辑文本；大文档仍可阅读但不会被整体载入编辑器。Activity 回收时未保存草稿写入私有 `cacheDir/editor_draft.tmp`，规避 Binder `1 MB` 事务上限。
-
-## 表冠事件
-
-OWW211 的 `pixart_pat9125` 在 Linux 输入层报告 `EV_REL / REL_WHEEL`。Activity 对 `ACTION_SCROLL` 依次读取 `AXIS_VSCROLL`、`AXIS_SCROLL`、`AXIS_HSCROLL`，按设置灵敏度做小数累积，再将像素增量滚动到当前阅读 `ScrollView` 或编辑 `ScrollView`，并消费事件避免进入 OPPO 不兼容 RSB 路径。
-
-`adb shell input roll` 不是设备实体表冠的等价模拟。硬件验收应旋转实体表冠，并同时观察 `adb shell getevent -lt /dev/input/event2` 与应用崩溃日志。
+- `.txt`/`.md`：沿用 `FilePageReader` 连续窗口分页与 10,000 字以上操作页进度微调。
+- `.epub`：以 `(epubPath, chapterHref)` 独立保存字符偏移 `epub-ch-char` 与章节总字数 `epub-ch-total`（使章节列表 O(1) 展示各章进度百分比而无需解压整书）；任何 `totalCharacters > 0` 的章节在操作页**始终**展示并支持表冠调节进度；跳转外部插图查看器前强制同步 `flushProgressSave()`。
 
 ## 存储与权限
 
-- 应用库目录：`/storage/emulated/0/MiniRead/`。
-- Android 6–10（API 23–29）请求读写存储权限并启用 `requestLegacyExternalStorage="true"`；Android 11+ 目标版本引导用户授予管理所有文件访问权限。
-- 外部文件通过 `ACTION_VIEW`（拆分 `text/plain`、`text/markdown`、`text/x-markdown` 与 `pathPattern` 过滤器）读取，临时文件保留 `.md`/`.txt` 后缀并在退出或冷启动时清理；导入时复制到应用库，并在提供方支持的情况下尝试删除源 URI（移动文件语义）。
-- 不要把文档内容、URI 权限或签名秘密写入日志。
+- 应用库目录：`/storage/emulated/0/MiniRead/`，书架目录：`/storage/emulated/0/MiniRead/BookShelf/`（验证包位于 `MiniRead-validation/`）。
+- Android 6–10（API 23–29）请求读写存储权限并启用 `requestLegacyExternalStorage="true"`；Android 11+ 引导授予管理所有文件访问权限。
+- `ACTION_VIEW` 注册 `.txt`、`.md` 与 `.epub`（`application/epub+zip` 及含多点文件名的 `*/*` + `pathPattern` 过滤器）；「导入文档」包含 `application/epub+zip` 与 `application/octet-stream`（导入阶段严格校验扩展名）。
+- 外部临时文件（`opened_*.{txt,md,epub}`）与插图缓存（`cacheDir/epub_images/`）仅在 `isFinishing` 或冷启动清理，避免跳转到外部图片查看器时缓存被提前删除。

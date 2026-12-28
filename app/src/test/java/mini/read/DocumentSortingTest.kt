@@ -54,6 +54,42 @@ class DocumentSortingTest {
     }
 
     @Test
+    fun folderFollowsRecentOrderStaysBottomOtherwiseAndSupportsPinning() {
+        val folder = SortableDocument(
+            name = "BookShelf",
+            length = 0L,
+            lastModified = 999L,
+            lastOpened = 350L,
+            pinnedAt = 0L,
+            isFolder = true,
+        )
+        val combined = docs + folder
+
+        assertEquals(
+            listOf("Alpha.md", "beta.txt", "gamma.txt", "zeta.txt", "BookShelf"),
+            DocumentSorting.sort(combined, DocumentSortMode.NAME, Locale.US) { it }.map { it.name },
+        )
+        assertEquals(
+            listOf("gamma.txt", "Alpha.md", "beta.txt", "zeta.txt", "BookShelf"),
+            DocumentSorting.sort(combined, DocumentSortMode.LAST_MODIFIED, Locale.US) { it }.map { it.name },
+        )
+        assertEquals(
+            listOf("Alpha.md", "beta.txt", "gamma.txt", "zeta.txt", "BookShelf"),
+            DocumentSorting.sort(combined, DocumentSortMode.SIZE, Locale.US) { it }.map { it.name },
+        )
+        assertEquals(
+            listOf("beta.txt", "BookShelf", "Alpha.md", "gamma.txt", "zeta.txt"),
+            DocumentSorting.sort(combined, DocumentSortMode.LAST_OPENED, Locale.US) { it }.map { it.name },
+        )
+
+        val pinnedCombined = docs + folder.copy(pinnedAt = 500L)
+        assertEquals(
+            listOf("BookShelf", "Alpha.md", "beta.txt", "gamma.txt", "zeta.txt"),
+            DocumentSorting.sort(pinnedCombined, DocumentSortMode.SIZE, Locale.US) { it }.map { it.name },
+        )
+    }
+
+    @Test
     fun chineseLocaleSortsByPinyinAndParsesUnknownPrefToName() {
         val chinese = listOf(
             SortableDocument("云边有个小卖部.txt", 1L, 1L, 0L, 0L),

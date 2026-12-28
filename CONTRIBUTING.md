@@ -6,12 +6,13 @@
 
 - 一个变更集中解决一个问题，并说明设备、Android 版本和复现步骤。
 - 用户可见文本同步维护中文和英文资源。
-- 影响文件读取、滚动、权限或返回手势时，说明大文档和手表小屏的回归结果。
+- 禁止在本仓库的 PR 中修改外部 `MiniUI` 仓库；升级组件库请通过 Release 分发包更新 `vendor/miniui/`。
+- 影响文件读取、书架、EPUB、滚动、权限或返回手势时，说明大文档和手表小屏的回归结果。
 - 不提交 `build/`、Gradle 缓存、APK、设备截图、个人测试文档、keystore 或真实签名配置。
 
 ## 本地验证
 
-Linux / macOS：
+Linux / macOS（JDK 17、Android SDK 36）：
 
 ```bash
 ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
@@ -23,13 +24,13 @@ Windows PowerShell：
 .\gradlew.bat testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
 ```
 
-如已配置私有签名 keystore，可额外运行：
+如已配置私有签名 keystore，可额外运行（将生成 `armeabi-v7a`、`arm64-v8a`、`universal` 三个 Release 安装包）：
 
 ```bash
 ./gradlew assembleRelease
 ```
 
-推送与 PR 会自动触发 [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)。Debug 构建不需要 keystore。Release 签名配置见 [`docs/BUILDING.md`](docs/BUILDING.md)。
+推送与 PR 会自动触发 [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)。Debug 构建不需要 keystore。Release 拆分包与签名配置见 [`docs/BUILDING.md`](docs/BUILDING.md)。
 
 ## Issue 报告
 

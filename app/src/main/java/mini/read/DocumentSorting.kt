@@ -26,6 +26,7 @@ internal data class SortableDocument(
     val lastModified: Long,
     val lastOpened: Long,
     val pinnedAt: Long,
+    val isFolder: Boolean = false,
 ) {
     val isPinned: Boolean get() = pinnedAt > 0L
 }
@@ -52,6 +53,10 @@ internal object DocumentSorting {
                     val pinOrder = b.pinnedAt.compareTo(a.pinnedAt)
                     if (pinOrder != 0) return@sortedWith pinOrder
                     return@sortedWith nameComparator.compare(a, b)
+                }
+                // Folders follow recently opened sorting, and stay at the bottom otherwise.
+                if (mode != DocumentSortMode.LAST_OPENED && a.isFolder != b.isFolder) {
+                    return@sortedWith if (a.isFolder) 1 else -1
                 }
                 val primary = when (mode) {
                     DocumentSortMode.NAME -> 0
