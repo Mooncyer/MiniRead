@@ -2,7 +2,7 @@
 
 MiniRead（中文名：笔记）是一款面向 Android 手表的小屏原生阅读器，使用 Kotlin 编写。应用以沉浸式阅读为核心，支持 `.txt`、`.md` 与轻量原生 `.epub` 文档、书架文件夹、长文分页、断点续读、编辑（`.txt`/`.md`）、OPPO Watch 表冠滚动以及中英文界面。
 
-当前版本为 `0.2.0-Beta`，已对齐 MiniUI `0.1.3`（无描边卡片弹窗与 `MiniTransitions` 动效系统），提供 `armeabi-v7a`、`arm64-v8a` 与 `universal` 三个拆分安装包。正式安装包见 [GitHub Releases](https://github.com/Mooncyer/MiniRead/releases)。
+当前版本为 `0.2.0-Beta`，已对齐 MiniUI `0.2.0-Beta`（无描边卡片弹窗、修正退场曲线的 `MiniTransitions` 动效系统与 `MiniDragFrame` 跟手返回），提供 `armeabi-v7a`、`arm64-v8a` 与 `universal` 三个拆分安装包。正式安装包见 [GitHub Releases](https://github.com/Mooncyer/MiniRead/releases)。
 
 ## 功能
 
@@ -11,19 +11,19 @@ MiniRead（中文名：笔记）是一款面向 Android 手表的小屏原生阅
 - **轻量原生 `.epub` 支持**：零新增第三方依赖实现 EPUB 2/3 解析；目录样式与其他文档一致，点按进入章节二级界面（支持「继续阅读」与已读百分比）；每章阅读进度独立且操作页**始终**显示并支持表冠调进度；支持上下章切换与内部章节跳链；不内联渲染插图，插图作为超链接经只读 `EpubImageProvider` 交由外部应用打开并预先保存进度；`.epub` 为只读（不可编辑）。
 - **大文档分页与编辑**：`.txt`/`.md` 采用连续窗口分页与 350 ms 防抖进度保存；支持全屏阅读、文本选择、编辑、换行（保留 Undo 栈与滚动位置）、重命名、删除确认；外部文档「导入到笔记」按移动语义复制到应用库并在提供方支持时尝试删除源 URI。
 - **表冠与进度**：消费 OPPO Watch Generic Motion `ACTION_SCROLL` 表冠事件，灵敏度可调。`.txt`/`.md`（超过 10,000 字）与编辑草稿以及全部 `.epub` 章节均可在操作页查看百分比与字数并用表冠微调跳转。
-- **MiniUI `0.1.3` 交互与外观**：支持深色、浅色与「跟随系统」主题（完整声明 `values-night`、`forceDarkAllowed="false"`、`uiMode` 与 `force_dark_google`，避免 OEM 强行反色或误报未适配）；新建文档支持弹窗选择 `.txt` 或 `.md`；中英文界面；无描边 `CARD` 重命名弹窗与确认框、`MiniTransitions` 推进/滑出转场（自动尊重系统动画开关）；左向右滑或系统返回退回上级，右向左滑进入设置/操作页；主页点击标题退出。
+- **MiniUI `0.2.0-Beta` 交互与外观**：设置页主题使用 `radioGroup` 单选组（深色 / 浅色 / 跟随系统，完整声明 `values-night`、`forceDarkAllowed="false"`、`uiMode` 与 `force_dark_google`）；新建文档支持弹窗选择 `.txt` 或 `.md`；中英文界面；无描边 `CARD` 重命名弹窗与确认框、`MiniTransitions` 推进/滑出/淡入转场、`MiniDragFrame` 水平跟手返回及 API 33+ 预测性返回；`READER`/`EDITOR` 包裹 `MiniPage` 提供圆屏安全边距；左向右滑或系统返回退回上级，右向左滑进入设置/操作页；主页点击标题退出。
 
 ## 技术信息
 
 | 项目 | 配置 |
 | --- | --- |
 | Application ID | `mini.read` |
-| 版本 | `0.2.0-Beta`（`versionCode 6`） |
+| 版本 | `0.2.0-Beta`（`versionCode 7`） |
 | 语言 | Kotlin `2.5.0`（AGP `9.5.3` / Gradle `9.9.4`） |
 | 最低 Android | API 23（Android 6.0） |
 | Target / Compile SDK | API 30 / API 36 |
 | ABI 拆分 | `armeabi-v7a`、`arm64-v8a`、`universal`（纯 Kotlin，无原生 `.so`） |
-| UI | Android 原生 View，MiniUI `0.1.3` |
+| UI | Android 原生 View，MiniUI `0.2.0-Beta` |
 
 ## 构建
 
@@ -74,7 +74,7 @@ gradle.properties   JVM 与 AndroidX 配置
 docs/               需求、架构、构建和设备适配文档
 gradle/wrapper/     Gradle Wrapper（9.9.4，含 SHA-256 校验）
 test/fixtures/      可公开的小型回归样例
-vendor/miniui/      固定版本的 MiniUI 0.1.3 Maven 分发（含源码包、校验和与许可证）
+vendor/miniui/      固定版本的 MiniUI 0.2.0-Beta Maven 分发（含源码包、校验和与许可证）
 test/local/         本地大文档样例（Git 忽略）
 CONTRIBUTING.md     贡献与提交指南
 ```

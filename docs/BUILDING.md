@@ -7,9 +7,9 @@
 - Android Build Tools 36.0.0 或兼容版本
 - Gradle 使用仓库内 Wrapper（Gradle `9.9.4`，已配置 `distributionSha256Sum` 校验与可执行权限）
 
-本项目使用 Android Gradle Plugin `9.5.3`（内置 Kotlin，不再应用 `kotlin-android` 插件）与 Kotlin `2.5.0`，与 MiniUI `0.1.3` 保持一致。插件版本在根目录 `build.gradle` 中声明，仓库配置位于 `settings.gradle`，应用、ABI 拆分与测试依赖位于 `app/build.gradle`。
+本项目使用 Android Gradle Plugin `9.5.3`（内置 Kotlin，不再应用 `kotlin-android` 插件）与 Kotlin `2.5.0`，与 MiniUI `0.2.0-Beta` 保持一致。插件版本在根目录 `build.gradle` 中声明，仓库配置位于 `settings.gradle`，应用、ABI 拆分与测试依赖位于 `app/build.gradle`。
 
-MiniUI `0.1.3` 来自 [MiniUI 0.1.3 Release](https://github.com/Mooncyer/MiniUI/releases/tag/0.1.3) 的 `miniui-0.1.3-maven.zip`（SHA-256 `4c4bf84030b644385ff7d7db2cb15dcc38781672944807bcbb07690337769652`），采用 `AGPL-3.0-only` 许可证。固定版本的 AAR、JAR、源码包（`-sources.jar`）、校验和、POM、模块元数据、`schemaVersion: 2` Token JSON 与 `LICENSE` 均位于 [`vendor/miniui/`](../vendor/miniui/)，仅从该本地仓库解析 `mini.ui`。
+MiniUI `0.2.0-Beta` 来自 [MiniUI 0.2.0-Beta CI #52570063433](https://github.com/Mooncyer/MiniUI/actions/runs/52570063433)（分支 `0.2.0-Beta`，commit `89e420e`）的 `miniui-0.2.0-Beta-maven.zip`（SHA-256 `857b8f1199265dcbe87083f09b31bfb967a38614ff8f52101889162591b590c0`），采用 `AGPL-3.0-only` 许可证。固定版本的 AAR、JAR、源码包（`-sources.jar`）、校验和、POM、模块元数据、`schemaVersion: 2` Token JSON 与 `LICENSE` 均位于 [`vendor/miniui/`](../vendor/miniui/)，仅从该本地仓库解析 `mini.ui`。
 
 ## 常用任务
 
@@ -43,7 +43,7 @@ Release 构建只有在本地配置 PKCS#12 文件及其凭据（或在 GitHub A
 
 （Debug 对应输出位于 `app/build/outputs/apk/debug/`；发布至 GitHub Release 时重命名为 `MiniRead-<version>-{armeabi-v7a,arm64-v8a,universal}.apk` 并附带 `SHA256SUMS.txt`。）
 
-> 说明：当前 `MiniRead` 与 `MiniUI 0.1.3` 均为纯 Kotlin / 原生 View，不包含 `.so` 原生库；因此三个拆分包内容字节码一致并共用同一 `versionCode`（`0.2.0-Beta` 为 `6`），便于用户从 `0.1.2`（`versionCode 5`）直接覆盖升级或在单架构包与 `universal` 包间自由切换。
+> 说明：当前 `MiniRead` 与 `MiniUI 0.2.0-Beta` 均为纯 Kotlin / 原生 View，不包含 `.so` 原生库；因此三个拆分包内容字节码一致并共用同一 `versionCode`（`0.2.0-Beta` 审查包已升至 `7`），便于用户从 `0.1.2`（`versionCode 5`）或前一版 `0.2.0-Beta`（`versionCode 6`）直接覆盖升级，或在单架构包与 `universal` 包间自由切换。
 
 所有构建产物均由 `.gitignore` 排除，不要提交到源码仓库。
 
@@ -93,7 +93,7 @@ adb shell am start -n mini.read.validation/mini.read.MainActivity
 
 - GitHub Actions / 本地 `testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest` 与 `assembleRelease` 均通过。
 - 三个拆分包（`armeabi-v7a`、`arm64-v8a`、`universal`）均存在，`apksigner verify --verbose --print-certs` 显示签名有效且证书指纹与 `0.1.2` 一致，`SHA256SUMS.txt` 完整。
-- 安装后检查启动、存储权限、MiniUI `0.1.3` 转场动画与无描边弹窗、书架创建/排序/置顶/移动迁移、`.epub` 导入/外部打开/章节进度/插图外链、重命名进度迁移、表冠和滑动返回。
+- 安装后检查启动、存储权限、MiniUI `0.2.0-Beta` 转场动画/跟手返回/无描边弹窗/`radioGroup` 主题切换、`EPUB`/`TXT`/`MD` 操作页返回缓存与圆屏边距、书架创建/排序/置顶/移动迁移、`.epub` 导入/外部打开/章节进度/插图外链、重命名进度迁移、表冠和预测性返回。
 - 检查 APK 大小及 OWW211 上的 PSS：
 
   ```bash

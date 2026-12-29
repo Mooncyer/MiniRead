@@ -2,10 +2,10 @@
 
 ## 模块边界
 
-当前应用使用原生 Android View 和 Activity 管理页面及交互，界面基于固定版本 MiniUI `0.1.3` 组件（`vendor/miniui/`），核心模块位于 `app/src/main/java/mini/read/`：
+当前应用使用原生 Android View 和 Activity 管理页面及交互，界面基于固定版本 MiniUI `0.2.0-Beta` 组件（`vendor/miniui/`），核心模块位于 `app/src/main/java/mini/read/`：
 
-- **MainActivity**：管理目录/文件夹、设置、EPUB 章节列表、阅读与操作页状态机；处理系统文件打开、存储权限、深色/浅色/跟随系统主题（`uiMode` 实时监听）、新建 `.txt`/`.md` 选择框、横滑手势、Generic Motion 表冠事件、生命周期草稿保存、异步编辑保存与 `MiniTransitions` 页面转场。
-- **MiniReadUi**：对接 MiniUI `0.1.3` 的 `column()`、`scroll()`、`header()`（原生截断与 `onTitleClick` 水波纹）、`itemRow()`（书架图标行）、`textField()` 与无描边 `CARD` `dialog()`（重命名弹窗、新建文档类型选择框与系统合成器窗口动画），并在矩形屏上维持标题 `spaceMd` 左右留白对齐；按当前主题显式包裹 `AppTheme.DarkWidgets` / `AppTheme.LightWidgets` 以兼容系统 `uiMode` 与应用内手动主题分离。
+- **MainActivity**：管理目录/文件夹、设置、EPUB 章节列表、阅读与操作页状态机；维护 `DIRECTORY`、`EPUB_CHAPTERS`、EPUB/TXT 阅读器与编辑器的轻量视图缓存及原地刷新，避免返回空白闪切；处理系统文件打开、存储权限、深色/浅色/跟随系统主题（`uiMode` 实时监听）、新建 `.txt`/`.md` 选择框、`MiniDragFrame` 水平返回跟手拖拽、API 33+ 动态 `OnBackInvokedCallback`、Generic Motion 表冠事件、生命周期草稿保存、异步编辑保存与 `MiniTransitions` 页面转场。
+- **MiniReadUi**：对接 MiniUI `0.2.0-Beta` 的 `column()`、`scroll()`、`header()`（原生截断与 `onTitleClick` 水波纹）、`readerPage()`（`MiniPage` 圆屏安全边距容器）、`itemRow()`（书架图标行）、`textField()`、`radioGroup()`（主题单选组）与无描边 `CARD` `dialog()`（重命名弹窗、新建文档类型选择框与系统合成器窗口动画），并在矩形屏上维持标题 `spaceMd` 左右留白对齐；按当前主题显式包裹 `AppTheme.DarkWidgets` / `AppTheme.LightWidgets` 以兼容系统 `uiMode` 与应用内手动主题分离。
 - **DocumentFiles / ReadingPrefKeys / DocumentSorting**：提供 `.txt`/`.md`/`.epub` 文件名清洗、原子唯一文件创建、目录间安全移动（`moveFileToDirectory`）、文件夹与文档统一排序（`LAST_OPENED` 下文件夹参与排序，其余模式未置顶文件夹置底，置顶优先），以及普通文档键与动态 EPUB 章节键（`\u0000` 分隔）的批量迁移与删除清理。
 - **EpubBook / EpubParser / EpubChapterParser / EpubZip**：零第三方依赖的纯 Kotlin EPUB 2/3 解析器与流式 XHTML 词法分析器。无外部 DTD/XXE 风险，容忍未闭合 HTML 标签并解码常用命名与数字实体；校验 ZIP 路径防穿越与解压体积上限；识别 DRM（同时允许无害的字体混淆）；将章节正文按约 12 KiB 段落边界分块并统计精确 Unicode code-point 总数；插图（`<img>` 及 SVG `<image>`）转换为可点击占位超链接，避免在手表内存内解码位图。
 - **EpubRenderer / EpubImageProvider**：将解析后的 `EpubChunk` 渲染为带样式与 `CallbackSpan` / `SafeUrlSpan` 的 `SpannableStringBuilder`；通过约 60 行只读 `ContentProvider`（authority 为 `${applicationId}.epubimages`）安全导出单张缓存插图给外部应用查看，零新增 `androidx.core` 依赖。
@@ -23,7 +23,7 @@
 - `EPUB_CHAPTERS` 右向左 → 图书操作页（置顶、放入/移出书架、重命名、删除；无编辑；外部 `.epub` 仅「导入到笔记」）。
 - `READER`（`.txt`/`.md`）右向左 → 文档操作页；编辑右向左 → 编辑操作页；编辑左向右 → 原子保存草稿并返回当前目录。
 - `READER`（EPUB 章节）右向左 → 章节操作页（始终显示阅读进度并支持表冠调进度、上下章切换、置顶、放入/移出书架、重命名、删除；无编辑）。
-- 页面转场统一由 `mountPage()` 委托给 MiniUI `0.1.3` `MiniTransitions.pushHorizontal()`、`popHorizontal()` 与 `enterFadeSlide()`（自动尊重系统动画开关并清理重叠过渡中的旧视图）；`activeScrollView` 直接指向当前页面滚动视图，防止转场期间表冠误滚旧页面。
+- 页面转场统一由 `mountPage()` 委托给 MiniUI `0.2.0-Beta` `MiniTransitions.pushHorizontal()`、`popHorizontal()`、`swapContent()` 与 `enterFadeSlide()`（自动尊重系统动画开关、清理重叠过渡残留并修正 Z 序；冷启动/授权/恢复/主题切换走 `NONE`）；沉浸式状态栏与软键盘弹出延迟至转场 `onEnd` 执行；`activeScrollView` 直接指向当前页面滚动视图，防止转场期间表冠误滚旧页面。
 
 ## 断点续读与进度
 

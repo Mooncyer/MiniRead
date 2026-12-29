@@ -5,6 +5,7 @@
     <string name="back">返回</string>
     <string name="import_document">导入文档</string>
     <string name="new_document">新建文档</string>
+    <string name="theme_label">主题</string>
     <string name="dark_mode">深色</string>
     <string name="light_mode">浅色</string>
     <string name="follow_system">跟随系统</string>

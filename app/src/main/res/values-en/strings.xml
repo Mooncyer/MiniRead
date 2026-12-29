@@ -5,6 +5,7 @@
     <string name="back">Back</string>
     <string name="import_document">Import file</string>
     <string name="new_document">New note</string>
+    <string name="theme_label">Theme</string>
     <string name="dark_mode">Dark</string>
     <string name="light_mode">Light</string>
     <string name="follow_system">System</string>

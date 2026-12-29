@@ -74,6 +74,10 @@ internal class MiniReadUi(context: Context, dark: Boolean) {
         return MiniPageScaffold(root, headerView, scroller, body)
     }
 
+    fun readerPage(scroller: ScrollView): View = components.page().apply {
+        addView(scroller, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+    }
+
     fun backIconButton(onClick: () -> Unit): ImageButton =
         components.iconButton(
             widgetContext.getDrawable(R.drawable.ic_arrow_back)!!,

@@ -19,7 +19,7 @@
 - 支持系统文件打开方式（`.txt`、`.md`、`.epub`）和设置页「导入文档」。
 - 支持大文本分页、断点续读、编辑（`.txt`/`.md`）、重命名、删除和新建（弹窗可选 `.txt` 或 `.md`）。
 - 默认深色主题，同时提供浅色与「跟随系统」选项（含完整 `values-night`、`forceDarkAllowed=false` 与 `uiMode` 声明）以及英文资源。
-- 支持横滑导航、MiniUI `0.1.3` 转场动画与 OPPO Watch 表冠滚动。
+- 支持横滑跟手返回、API 33+ 预测性返回、MiniUI `0.2.0-Beta` 转场动画与 OPPO Watch 表冠滚动。
 
 ## 平台与发布约束
 

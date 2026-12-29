@@ -3,11 +3,11 @@
   <groupId>mini.ui</groupId>
   <artifactId>miniui-view</artifactId>
   <versioning>
-    <latest>0.1.3</latest>
-    <release>0.1.3</release>
+    <latest>0.2.0-Beta</latest>
+    <release>0.2.0-Beta</release>
     <versions>
-      <version>0.1.3</version>
+      <version>0.2.0-Beta</version>
     </versions>
-    <lastUpdated>20261228155851</lastUpdated>
+    <lastUpdated>20261229170321</lastUpdated>
   </versioning>
 </metadata>

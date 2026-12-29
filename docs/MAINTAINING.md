@@ -14,7 +14,7 @@
 
 ## 代码约定
 
-- 使用现有原生 View、MiniUI `0.1.3` 原语（`column`、`scroll`、`scrollPage`、`itemRow`、`textField`、`dialog`、`MiniTransitions`）和 `MainActivity` 状态流，避免引入重量级第三方依赖。
+- 使用现有原生 View、MiniUI `0.2.0-Beta` 原语（`column`、`scroll`、`scrollPage`、`page`、`itemRow`、`textField`、`radioGroup`、`dialog`、`MiniTransitions`、`MiniDragFrame`）和 `MainActivity` 状态流，避免引入重量级第三方依赖。
 - 任何磁盘读写与 ZIP/EPUB 解压放到 `executor`，通过 `mainHandler`（带 `isDestroyed`/`isFinishing` 与代次 `readerGeneration` 守卫）更新 UI。
 - 不在 UI 线程读取大文档或解压 EPUB；不要把整本小说放入一个 `TextView` 或 `EditText`；滚动进度保存需防抖（打开外部插图前必须同步 `flushProgressSave()`）。
 - 新增用户可见文本时，同时更新 `res/values/strings.xml` 和 `res/values-en/strings.xml`，并及时清理废弃键。
