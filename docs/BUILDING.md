@@ -35,7 +35,7 @@ Release 构建只有在本地配置 PKCS#12 文件及其凭据（或在 GitHub A
 
 ## 编译拆分与产物路径
 
-自 `0.1.3` 开发规范起（本次 `0.2.0-Beta` 首次落地），Release 与 Debug 均通过 `splits.abi` 产出三个安装包：
+自 `0.1.3` 开发规范起（本次 `0.2.0` 首次落地），Release 与 Debug 均通过 `splits.abi` 产出三个安装包：
 
 - `armeabi-v7a`：`app/build/outputs/apk/release/app-armeabi-v7a-release.apk`
 - `arm64-v8a`：`app/build/outputs/apk/release/app-arm64-v8a-release.apk`
@@ -43,7 +43,7 @@ Release 构建只有在本地配置 PKCS#12 文件及其凭据（或在 GitHub A
 
 （Debug 对应输出位于 `app/build/outputs/apk/debug/`；发布至 GitHub Release 时重命名为 `MiniRead-<version>-{armeabi-v7a,arm64-v8a,universal}.apk` 并附带 `SHA256SUMS.txt`。）
 
-> 说明：当前 `MiniRead` 与 `MiniUI 0.2.0-Beta` 均为纯 Kotlin / 原生 View，不包含 `.so` 原生库；因此三个拆分包内容字节码一致并共用同一 `versionCode`（`0.2.0-Beta` 审查包已升至 `7`），便于用户从 `0.1.2`（`versionCode 5`）或前一版 `0.2.0-Beta`（`versionCode 6`）直接覆盖升级，或在单架构包与 `universal` 包间自由切换。
+> 说明：当前 `MiniRead` 与 `MiniUI 0.2.0-Beta` 均为纯 Kotlin / 原生 View，不包含 `.so` 原生库；因此三个拆分包内容字节码一致并共用同一 `versionCode`（`0.2.0` 正式版为 `8`），便于用户从 `0.1.2`（`versionCode 5`）或 `0.2.0-Beta` 审查包（`versionCode 6` / `7`）直接覆盖升级，或在单架构包与 `universal` 包间自由切换。
 
 所有构建产物均由 `.gitignore` 排除，不要提交到源码仓库。
 
@@ -87,7 +87,7 @@ adb install -r app/build/outputs/apk/validation/app-universal-validation.apk
 adb shell am start -n mini.read.validation/mini.read.MainActivity
 ```
 
-`0.2.0-Beta` 与 `0.1.0` / `0.1.1` / `0.1.2` 使用相同发布签名，可直接覆盖安装。跨不同签名安装前需先备份文档，避免误卸载丢失阅读进度与设置。
+`0.2.0` 与 `0.1.0` / `0.1.1` / `0.1.2` 及 `0.2.0-Beta` 使用相同发布签名，可直接覆盖安装。跨不同签名安装前需先备份文档，避免误卸载丢失阅读进度与设置。
 
 ## Release 检查清单
 

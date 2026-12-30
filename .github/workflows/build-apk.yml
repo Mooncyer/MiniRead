@@ -218,7 +218,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${TAG#v}"
-          TITLE="v${VERSION}"
+          TITLE="MiniRead v${VERSION}"
           NOTES="docs/releases/${VERSION}.md"
           if [ -f "$NOTES" ]; then
             gh release create "$TAG" --title "$TITLE" --notes-file "$NOTES" \

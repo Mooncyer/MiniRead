@@ -2,7 +2,7 @@
 
 MiniRead（中文名：笔记）是一款面向 Android 手表的小屏原生阅读器，使用 Kotlin 编写。应用以沉浸式阅读为核心，支持 `.txt`、`.md` 与轻量原生 `.epub` 文档、书架文件夹、长文分页、断点续读、编辑（`.txt`/`.md`）、OPPO Watch 表冠滚动以及中英文界面。
 
-当前版本为 `0.2.0-Beta`，已对齐 MiniUI `0.2.0-Beta`（无描边卡片弹窗、修正退场曲线的 `MiniTransitions` 动效系统与 `MiniDragFrame` 跟手返回），提供 `armeabi-v7a`、`arm64-v8a` 与 `universal` 三个拆分安装包。正式安装包见 [GitHub Releases](https://github.com/Mooncyer/MiniRead/releases)。
+当前版本为 `0.2.0`，已对齐 MiniUI `0.2.0-Beta`（无描边卡片弹窗、修正退场曲线的 `MiniTransitions` 动效系统与 `MiniDragFrame` 跟手返回），提供 `armeabi-v7a`、`arm64-v8a` 与 `universal` 三个拆分安装包。正式安装包见 [GitHub Releases](https://github.com/Mooncyer/MiniRead/releases)。
 
 ## 功能
 
@@ -18,7 +18,7 @@ MiniRead（中文名：笔记）是一款面向 Android 手表的小屏原生阅
 | 项目 | 配置 |
 | --- | --- |
 | Application ID | `mini.read` |
-| 版本 | `0.2.0-Beta`（`versionCode 7`） |
+| 版本 | `0.2.0`（`versionCode 8`） |
 | 语言 | Kotlin `2.5.0`（AGP `9.5.3` / Gradle `9.9.4`） |
 | 最低 Android | API 23（Android 6.0） |
 | Target / Compile SDK | API 30 / API 36 |
@@ -50,7 +50,7 @@ adb install -r app/build/outputs/apk/release/app-arm64-v8a-release.apk
 adb shell am start -n mini.read/.MainActivity
 ```
 
-`0.2.0-Beta` 与 `0.1.0` / `0.1.1` / `0.1.2` 使用同一套发布签名，可直接覆盖升级。
+`0.2.0` 与 `0.1.0` / `0.1.1` / `0.1.2` 及 `0.2.0-Beta` 使用同一套发布签名，可直接覆盖升级。
 
 首次使用需允许应用管理外部存储。文档目录为 `/storage/emulated/0/MiniRead/`，书架目录为 `/storage/emulated/0/MiniRead/BookShelf/`。
 

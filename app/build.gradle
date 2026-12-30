@@ -29,8 +29,8 @@ android {
         resValue 'string', 'library_directory', 'MiniRead'
         minSdk 23
         targetSdk 30
-        versionCode 7
-        versionName '0.2.0-Beta'
+        versionCode 8
+        versionName '0.2.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 

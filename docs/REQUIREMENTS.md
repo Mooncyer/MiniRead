@@ -7,7 +7,7 @@
 - 中文名：笔记
 - English name：MiniRead
 - Application ID：`mini.read`
-- 当前版本：`0.2.0-Beta`（目标正式版 `0.2.0`，`versionCode 6`）
+- 当前版本：`0.2.0`（`versionCode 8`）
 - 目标设备：Android 手表，主要测试 OPPO Watch 3 Pro（OWW211）
 
 ## 核心范围
