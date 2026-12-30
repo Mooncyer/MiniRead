@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Simplified notebook silhouette with pen cutout -->
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M45,36.5 H62.5 A5.5,5.5 0 0 1 68,42 V46 L56.4,57.6 L53.8,66.2 Q53.4,67.5 54.7,67.1 L63.3,64.5 L68,59.8 V66 A5.5,5.5 0 0 1 62.5,71.5 H45 A5.5,5.5 0 0 1 39.5,66 V42 A5.5,5.5 0 0 1 45,36.5 Z" />
+
+    <!-- Solid pen silhouette -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M69.2,48 Q70.8,46.4 72.4,48 L73.6,49.2 Q75.2,50.8 73.6,52.4 L62,64 L56.2,65.6 Q55.6,65.8 55.8,65.2 L57.6,59.6 Z" />
+</vector>
