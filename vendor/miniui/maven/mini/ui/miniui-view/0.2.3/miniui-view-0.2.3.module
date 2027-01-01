@@ -3,7 +3,7 @@
   "component": {
     "group": "mini.ui",
     "module": "miniui-view",
-    "version": "0.2.3-Beta",
+    "version": "0.2.3",
     "attributes": {
       "org.gradle.status": "release"
     }
@@ -27,7 +27,7 @@
           "group": "mini.ui",
           "module": "miniui-tokens",
           "version": {
-            "requires": "0.2.3-Beta"
+            "requires": "0.2.3"
           }
         },
         {
@@ -40,8 +40,8 @@
       ],
       "files": [
         {
-          "name": "miniui-view-0.2.3-Beta.aar",
-          "url": "miniui-view-0.2.3-Beta.aar",
+          "name": "miniui-view-0.2.3.aar",
+          "url": "miniui-view-0.2.3.aar",
           "size": 147698,
           "sha512": "5b3ed60e00021321a4499209058dee8ac19d935b2c302d64a9bf12e9213fb10716a105956952a4b1275d5de01fecd2969a19794ef80673abf0fb32ab71111027",
           "sha256": "256719d2ce45b44f1cde24acb5dd8924c898b42952d4b20aef165bf0fb45539e",
@@ -63,7 +63,7 @@
           "group": "mini.ui",
           "module": "miniui-tokens",
           "version": {
-            "requires": "0.2.3-Beta"
+            "requires": "0.2.3"
           }
         },
         {
@@ -76,8 +76,8 @@
       ],
       "files": [
         {
-          "name": "miniui-view-0.2.3-Beta.aar",
-          "url": "miniui-view-0.2.3-Beta.aar",
+          "name": "miniui-view-0.2.3.aar",
+          "url": "miniui-view-0.2.3.aar",
           "size": 147698,
           "sha512": "5b3ed60e00021321a4499209058dee8ac19d935b2c302d64a9bf12e9213fb10716a105956952a4b1275d5de01fecd2969a19794ef80673abf0fb32ab71111027",
           "sha256": "256719d2ce45b44f1cde24acb5dd8924c898b42952d4b20aef165bf0fb45539e",
@@ -96,8 +96,8 @@
       },
       "files": [
         {
-          "name": "miniui-view-0.2.3-Beta-sources.jar",
-          "url": "miniui-view-0.2.3-Beta-sources.jar",
+          "name": "miniui-view-0.2.3-sources.jar",
+          "url": "miniui-view-0.2.3-sources.jar",
           "size": 40604,
           "sha512": "8cde51f34734babd6584ea2bd0f449ae3200ed5fb80d69abb677544f197d9396748c189960afd414704dcd6d3437f4474bacfa4f9594a7efbdcc08d9b41a92ab",
           "sha256": "e7044812a3ed838bf6e1c0872790387c517502aeaa9e4c111de1aec8f4e2274e",

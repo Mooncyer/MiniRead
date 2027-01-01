@@ -2,12 +2,12 @@
 
 ## 模块边界
 
-应用使用原生 Android View 和单 Activity 管理页面及交互，界面基于固定版本 MiniUI `0.2.3-Beta` 全栈框架（`vendor/miniui/`），核心模块位于 `app/src/main/java/mini/read/`：
+应用使用原生 Android View 和单 Activity 管理页面及交互，界面基于固定版本 MiniUI `0.2.3` 全栈框架（`vendor/miniui/`），核心模块位于 `app/src/main/java/mini/read/`：
 
 - **MainActivity**：管理目录/书架、设置二级子页、EPUB 章节列表、阅读与操作页状态机；接入 `MiniSwipeBackLayout`、`MiniBackDispatcher`、`MiniHomeExit.finishWithoutTransition(this, removeTask = true)`、`MiniWindowBars`、`MiniDialogHost`、`MiniDialogSwipe`、`MiniScrollState`、`MiniThemeHelper`（`wrapLocaleContext` / `wrapWidgetContext`）与 `CrownDispatcher`；控制 `READER` 文本分页滑动窗口上限（`maxLoadedTextPages = 6`），并在 `onStop()` / `onTrimMemory()` 及时回收非必要视图与缓存。
 - **MiniReadExecutors**：进程级单线程 `fileIo` 执行器与 `activeWrites` 计数器，统一承载保存、新建、重命名、移动、导入、删除等持久化写入，避免 Activity 重建或销毁误中断原子操作。
 - **ExternalUriSupport**：校验传入 `ACTION_VIEW` / `ACTION_OPEN_DOCUMENT` URI 安全性（拦截带 authority 或指向私有目录的 `file://`），并将删除能力分类为 `SAF_DELETE`、`MEDIA_STORE`、`DIRECT_FILE`、`UNSUPPORTED_READ_ONLY` 与 `UNSAFE`，支持 `DocumentsContract.deleteDocument()`。
-- **MiniReadUi**：对接 MiniUI `0.2.3-Beta` 的 `column()`、`scroll()`、`header()`、`readerPage()`、`itemRow()`、`settingsEntryRow()`、`textField()`、`radioGroup()` 与无描边 `CARD` `dialog()`，统一通过 `attachSwipe()` 接入弹窗右滑关闭。
+- **MiniReadUi**：对接 MiniUI `0.2.3` 的 `column()`、`scroll()`、`header()`、`readerPage()`、`itemRow()`、`settingsEntryRow()`、`textField()`、`radioGroup()` 与无描边 `CARD` `dialog()`，统一通过 `attachSwipe()` 接入弹窗右滑关闭。
 - **DocumentFiles / ReadingPrefKeys / DocumentSorting**：文件名清洗、原子唯一文件创建（`fd.sync()`）、安全移动、统一排序及普通/EPUB 章节偏好键迁移与清理。
 - **EpubBook / EpubParser / EpubChapterParser / EpubZip / EpubRenderer / EpubImageProvider**：零第三方依赖 EPUB 2/3 解析、流式 XHTML 分块与只读插图导出 `ContentProvider`（`${applicationId}.epubimages`）。
 - **FilePageReader / Utf8CharacterIndex / TextCharacterIndex / MarkdownRenderer**：约 12 KiB UTF-8 随机访问分页、Unicode code-point 进度索引及跨页围栏 Markdown 渲染。

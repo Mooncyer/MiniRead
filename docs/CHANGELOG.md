@@ -1,6 +1,6 @@
 # 变更记录
 
-## 0.2.1-Beta
+## 0.2.1
 
 - **MiniUI `0.2.2-Beta` 全栈升级与预见性返回桌面**：升级内置 `vendor/miniui/` 至 `0.2.2-Beta`（Maven ZIP SHA-256 `fb2c040cfdb26fe1a62740c243f9a7aec44857941e2d4e61111c9c731543461c`），配置期执行 `.sha256` 校验并通过 `-text` 保留原始字节；接入 `MiniSwipeBackLayout`、`MiniBackDispatcher`、`MiniHomeExit.finishWithoutTransition(this, removeTask = true)`、`MiniWindowBars`、`MiniDialogHost`、`MiniDialogSwipe`、`MiniScrollState`、`MiniThemeHelper` 与 `MiniUiWindowTranslucent`/`Light` 透明窗口主题（移除 `android:screenOrientation="portrait"` 以兼容 API 26+）；换用新 XML 自适应应用图标。
 - **存储权限解耦与外部删除分类**：默认书库迁移至应用专属外部目录 `getExternalFilesDir(null)`（`BookShelf/`，异常回退 `filesDir`），实现零权限启动与核心阅读/编辑；新增 `ACTION_OPEN_DOCUMENT_TREE` 目录导入迁入旧版文档；`MANAGE_EXTERNAL_STORAGE` 降级为设置页「存储与书库」中的严格可选开关，提供手表无授权页时的 ADB 授权提示与一键复制。新增 `ExternalUriSupport` 对 `ACTION_VIEW` 删除能力分类（`SAF_DELETE` / `MEDIA_STORE` / `DIRECT_FILE` / `UNSUPPORTED_READ_ONLY` / `UNSAFE`），只读 `FileProvider` 禁用删除并明确说明原因。

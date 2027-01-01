@@ -12,7 +12,7 @@
 
 ## 代码约定
 
-- 使用原生 View 与 `MiniUI 0.2.3-Beta` 全栈原语（`MiniSwipeBackLayout`、`MiniBackDispatcher`、`MiniHomeExit`、`MiniWindowBars`、`MiniDialogHost`、`MiniDialogSwipe`、`MiniScrollState`、`MiniThemeHelper`、`CrownDispatcher`、`MiniTransitions`）。
+- 使用原生 View 与 `MiniUI 0.2.3` 全栈原语（`MiniSwipeBackLayout`、`MiniBackDispatcher`、`MiniHomeExit`、`MiniWindowBars`、`MiniDialogHost`、`MiniDialogSwipe`、`MiniScrollState`、`MiniThemeHelper`、`CrownDispatcher`、`MiniTransitions`）。
 - 持久化写入（保存、新建、重命名、移动、导入、删除）统一走 `MiniReadExecutors.submitWrite` 并在底层文件写入后调用 `fd.sync()`。
 - 新增用户可见文本时同时更新 `app/src/strings/values/strings.xml` 和 `app/src/strings/values-en/strings.xml`（构建期 `packStrings` 打包进 `assets/s.bin` 并生成 `S.kt`；`res/values*/strings.xml` 仅保留 `app_name`）。
 - 不要引入 `INTERNET` 权限、网络库或多余第三方运行时依赖；不要重新加回 `android:screenOrientation`（会与透明窗口主题冲突崩溃）。
@@ -35,4 +35,4 @@
 
 - `git status` 中没有 `build/`、`.gradle/`、APK、截图、keystore 或 `keystore.properties`。
 - `aapt2 dump permissions` 确认无 `INTERNET` 权限。
-- Release 安装包通过 `apksigner verify --verbose --print-certs` 校验。如无必要，不再提供 ABI 分包；APK 文件命名应形如 `MiniRead-v0.2.1-Beta.apk`（无分包）或 `MiniRead-v0.2.1-Beta-armeabi-v7a.apk`（如有分包）。
+- Release 安装包通过 `apksigner verify --verbose --print-certs` 校验。如无必要，不再提供 ABI 分包；APK 文件命名应形如 `MiniRead-v0.2.1.apk`（无分包）或 `MiniRead-v0.2.1-armeabi-v7a.apk`（如有分包）。

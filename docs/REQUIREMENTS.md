@@ -7,7 +7,7 @@
 - 中文名：笔记
 - English name：MiniRead
 - Application ID：`mini.read`
-- 当前版本：`0.2.1-Beta`（`versionCode 9`）
+- 当前版本：`0.2.1`（`versionCode 9`）
 - 目标设备：Android 手表，主要测试 OPPO Watch 3 Pro（OWW211）
 
 ## 核心范围
@@ -18,14 +18,14 @@
 - 支持系统 `ACTION_VIEW` 打开方式，按 `SAF` / `MediaStore` / `file://` / 只读 `FileProvider` 分类评估删除能力（禁止删除的提供方禁用入口并明确提示原因）。
 - 支持大文本滑动窗口分页（上限 `6` 页）、断点续读、编辑（`.txt`/`.md`）、重命名、删除与新建（弹窗可选 `.txt` 或 `.md`）。
 - 默认深色主题，提供浅色与「跟随系统」选项（`MiniUiWindowTranslucent`/`Light` 透明主题 + `forceDarkAllowed="false"` + 应用内中英文语言切换）。
-- 接入 `MiniSwipeBackLayout`、`MiniBackDispatcher`、`MiniHomeExit`（`removeTask = true`）、`MiniDialogSwipe` 与 `MiniUI 0.2.3-Beta` `CrownDispatcher`（`STANDARD` / `VERTICAL_WHEEL` / `ROTARY_ENCODER`）。
+- 接入 `MiniSwipeBackLayout`、`MiniBackDispatcher`、`MiniHomeExit`（`removeTask = true`）、`MiniDialogSwipe` 与 `MiniUI 0.2.3` `CrownDispatcher`（`STANDARD` / `VERTICAL_WHEEL` / `ROTARY_ENCODER`）。
 
 ## 平台与发布约束
 
 - 原生 Kotlin Android，保持零多余第三方运行时依赖与零网络权限。
 - `minSdk 23`，`targetSdk 30`，`compileSdk 36`。
 - 移除 `android:screenOrientation="portrait"` 以兼容 API 26+ 透明窗口主题（预见性返回桌面实时预览）。
-- 如无必要，不再提供 ABI 分包；APK 文件命名应形如 `MiniRead-v0.2.1-Beta.apk`（无分包）或 `MiniRead-v0.2.1-Beta-armeabi-v7a.apk`（如有分包）。
+- 如无必要，不再提供 ABI 分包；APK 文件命名应形如 `MiniRead-v0.2.1.apk`（无分包）或 `MiniRead-v0.2.1-armeabi-v7a.apk`（如有分包）。
 - 关注手表小屏、低内存、后台空闲回收与持久化写入安全性。
 
 ## 已确定的交互规则

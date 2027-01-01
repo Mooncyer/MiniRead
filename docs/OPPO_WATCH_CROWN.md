@@ -4,7 +4,7 @@
 
 ## 框架分发
 
-自 `0.2.1-Beta` 起，MiniRead 移除本地手写的表冠解析及旧版 `AXIS_HSCROLL` 垂直滚动回退，统一委托给 `MiniUI 0.2.3-Beta` 的 `CrownDispatcher`：
+自 `0.2.1` 起，MiniRead 移除本地手写的表冠解析及旧版 `AXIS_HSCROLL` 垂直滚动回退，统一委托给 `MiniUI 0.2.3` 的 `CrownDispatcher`：
 
 - 提供三种标准模式：`STANDARD`、`VERTICAL_WHEEL` 与 `ROTARY_ENCODER`。
 - 已移除旧版 `CrownMode.OPPO` 兼容路径与 `AXIS_HSCROLL` 无条件回退。

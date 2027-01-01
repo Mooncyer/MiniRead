@@ -3,7 +3,7 @@
   "component": {
     "group": "mini.ui",
     "module": "miniui-tokens",
-    "version": "0.2.3-Beta",
+    "version": "0.2.3",
     "attributes": {
       "org.gradle.status": "release"
     }
@@ -36,8 +36,8 @@
       ],
       "files": [
         {
-          "name": "miniui-tokens-0.2.3-Beta.jar",
-          "url": "miniui-tokens-0.2.3-Beta.jar",
+          "name": "miniui-tokens-0.2.3.jar",
+          "url": "miniui-tokens-0.2.3.jar",
           "size": 26610,
           "sha512": "68847d9c4d644905f992463b7def37560e791835b5922e3feae8aa34d4bf0a9f9bf49645ab87af2067dc1074f49a54f66d04beece6551cd843dce965298964bd",
           "sha256": "ad8c1c3233178d47f430630946b47d17dd14e366ea6c18b53a037e20e14a8725",
@@ -68,8 +68,8 @@
       ],
       "files": [
         {
-          "name": "miniui-tokens-0.2.3-Beta.jar",
-          "url": "miniui-tokens-0.2.3-Beta.jar",
+          "name": "miniui-tokens-0.2.3.jar",
+          "url": "miniui-tokens-0.2.3.jar",
           "size": 26610,
           "sha512": "68847d9c4d644905f992463b7def37560e791835b5922e3feae8aa34d4bf0a9f9bf49645ab87af2067dc1074f49a54f66d04beece6551cd843dce965298964bd",
           "sha256": "ad8c1c3233178d47f430630946b47d17dd14e366ea6c18b53a037e20e14a8725",
@@ -88,8 +88,8 @@
       },
       "files": [
         {
-          "name": "miniui-tokens-0.2.3-Beta-sources.jar",
-          "url": "miniui-tokens-0.2.3-Beta-sources.jar",
+          "name": "miniui-tokens-0.2.3-sources.jar",
+          "url": "miniui-tokens-0.2.3-sources.jar",
           "size": 4380,
           "sha512": "4b94cf8ce55405e8671953affd36081f39b452bc77b292aa9f0cd4277f2a1a8be100b3fe5c638a7e79f103b1e430724b5981dd472684a755c698e1607f7fee57",
           "sha256": "4ad90340cba1bdf6e2c2c0652771a7cf4c3dd5637ba814befe69630a71470ba1",

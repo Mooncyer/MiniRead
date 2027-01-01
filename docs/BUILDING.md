@@ -7,9 +7,9 @@
 - Android Build Tools 36.0.0 或兼容版本
 - Gradle 使用仓库内 Wrapper（Gradle `9.9.4`，已配置 `distributionSha256Sum` 校验）
 
-本项目使用 AGP `9.5.3`（内置 Kotlin）与 Kotlin `2.5.0`，与 MiniUI `0.2.3-Beta` 保持一致。
+本项目使用 AGP `9.5.3`（内置 Kotlin）与 Kotlin `2.5.0`，与 MiniUI `0.2.3` 保持一致。
 
-MiniUI `0.2.3-Beta` 来自 [MiniUI](https://github.com/Mooncyer/MiniUI) 的 `miniui-0.2.3-Beta-maven.zip`（SHA-256 `52186dd0c27c5a33afbd87ff5b6d5c8ee8aa96b98e7f6e61c7fe83c03fc8cb0c`），采用 `AGPL-3.0-only` 许可证。固定版本的 AAR、JAR、源码包、校验和、POM、模块元数据、`schemaVersion: 2` Token JSON 与 `LICENSE` 均位于 [`vendor/miniui/`](../vendor/miniui/)，根目录 `build.gradle` 在配置期执行 `.sha256` 校验，`.gitattributes` 对 `vendor/miniui/maven/**` 声明 `-text` 以保留原始字节。
+MiniUI `0.2.3` 来自 [MiniUI](https://github.com/Mooncyer/MiniUI) 的 `miniui-0.2.3-maven.zip`（SHA-256 `ba388bf87089c426a8b8ddbb9d4ca3878e6ad51fbd15079a5d1c9f943d596279`），采用 `AGPL-3.0-only` 许可证。固定版本的 AAR、JAR、源码包、校验和、POM、模块元数据、`schemaVersion: 2` Token JSON 与 `LICENSE` 均位于 [`vendor/miniui/`](../vendor/miniui/)，根目录 `build.gradle` 在配置期执行 `.sha256` 校验，`.gitattributes` 对 `vendor/miniui/maven/**` 声明 `-text` 以保留原始字节。
 
 ## 常用任务
 
@@ -25,7 +25,7 @@ Release 构建在配置本地 `keystore.properties` 或 `MINIREAD_SIGNING_*` 环
 
 - `app/build/outputs/apk/release/app-release.apk`
 
-> 发布规范：如无必要，不再提供 ABI 分包；APK 文件命名应形如 `MiniRead-v0.2.1-Beta.apk`（无分包）或 `MiniRead-v0.2.1-Beta-armeabi-v7a.apk`（如有分包）。
+> 发布规范：如无必要，不再提供 ABI 分包；APK 文件命名应形如 `MiniRead-v0.2.1.apk`（无分包）或 `MiniRead-v0.2.1-armeabi-v7a.apk`（如有分包）。
 
 ## Release 签名
 
