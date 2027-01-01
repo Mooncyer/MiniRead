@@ -161,7 +161,11 @@ internal object DocumentFiles {
         val temp = File(targetDirCanonical, ".${target.name}.${System.nanoTime()}.part")
         return try {
             FileInputStream(source).use { input ->
-                FileOutputStream(temp).use { output -> input.copyTo(output, 32 * 1024) }
+                FileOutputStream(temp).use { output ->
+                    input.copyTo(output, 32 * 1024)
+                    output.flush()
+                    output.fd.sync()
+                }
             }
             if (!temp.renameTo(target)) {
                 temp.delete()

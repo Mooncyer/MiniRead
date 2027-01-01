@@ -15,7 +15,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class MiniReadInstrumentedTest {
     @Test
-    fun headerConfiguresTruncationAndTitleClickOnMiniUi013() {
+    fun headerConfiguresTruncationAndTitleClick() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {
             val context = instrumentation.targetContext

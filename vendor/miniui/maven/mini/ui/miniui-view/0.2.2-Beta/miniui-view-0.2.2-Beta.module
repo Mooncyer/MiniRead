@@ -1,0 +1,110 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "mini.ui",
+    "module": "miniui-view",
+    "version": "0.2.2-Beta",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.9.4"
+    }
+  },
+  "variants": [
+    {
+      "name": "releaseVariantReleaseApiPublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api"
+      },
+      "dependencies": [
+        {
+          "group": "mini.ui",
+          "module": "miniui-tokens",
+          "version": {
+            "requires": "0.2.2-Beta"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "miniui-view-0.2.2-Beta.aar",
+          "url": "miniui-view-0.2.2-Beta.aar",
+          "size": 153145,
+          "sha512": "6388a0e27aa306d4bc3842a7dd07bec44d6a4997b9f125616fb3a8e2389e58319d60a8dd6781b70b2411a3a6d298c39ef5000d6d044625e56265ddbc05f86540",
+          "sha256": "4e4ae49afa2a63754013131f24ca02983450f70803339a527e308b0b084e517d",
+          "sha1": "6d7955e6c45c3a5684b03f92ec4ec7a895ca4a31",
+          "md5": "2fb6389d2bd55c50c52e9473d225a775"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseRuntimePublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "mini.ui",
+          "module": "miniui-tokens",
+          "version": {
+            "requires": "0.2.2-Beta"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.5.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "miniui-view-0.2.2-Beta.aar",
+          "url": "miniui-view-0.2.2-Beta.aar",
+          "size": 153145,
+          "sha512": "6388a0e27aa306d4bc3842a7dd07bec44d6a4997b9f125616fb3a8e2389e58319d60a8dd6781b70b2411a3a6d298c39ef5000d6d044625e56265ddbc05f86540",
+          "sha256": "4e4ae49afa2a63754013131f24ca02983450f70803339a527e308b0b084e517d",
+          "sha1": "6d7955e6c45c3a5684b03f92ec4ec7a895ca4a31",
+          "md5": "2fb6389d2bd55c50c52e9473d225a775"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseSourcePublication",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "miniui-view-0.2.2-Beta-sources.jar",
+          "url": "miniui-view-0.2.2-Beta-sources.jar",
+          "size": 40487,
+          "sha512": "19ec0885eb1129238eb01cb0aa1bf005c3015a4e18dc538d42a28650f6ec46c28bc1865557c26e307e3560d1c7ac1591c256221c9e17af8047fb557cea145ce6",
+          "sha256": "2ef5985fe37ceb68d52e859587e3c7de649e6025ca8715f5e864894d50228d99",
+          "sha1": "095a2038954753141c4c37ece36925889c70fec7",
+          "md5": "4414153d26f0963b1c096fe72d68d0a7"
+        }
+      ]
+    }
+  ]
+}

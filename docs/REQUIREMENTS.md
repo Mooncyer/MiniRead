@@ -7,41 +7,37 @@
 - 中文名：笔记
 - English name：MiniRead
 - Application ID：`mini.read`
-- 当前版本：`0.2.0`（`versionCode 8`）
+- 当前版本：`0.2.1-Beta`（`versionCode 9`）
 - 目标设备：Android 手表，主要测试 OPPO Watch 3 Pro（OWW211）
 
 ## 核心范围
 
-- 管理 `/storage/emulated/0/MiniRead/` 文档目录及 `/storage/emulated/0/MiniRead/BookShelf/` 书架目录。
-- 主页提供「书架」文件夹入口（可扩展为通用文件夹二级界面），支持放入/移出书架、按「最近阅读」统一排序、其余排序下置底，以及置顶/取消置顶。
-- 支持 `.txt`、`.md` 和 `.epub`。
-- `.epub` 采用原生零第三方依赖解析：目录样式与其他文档一致，点按进入章节二级界面；每章阅读进度独立且始终支持显示与表冠调整；不内联渲染插图，插图以超链接形式调用外部应用打开并预先保存进度；`.epub` 不可编辑。
-- 支持系统文件打开方式（`.txt`、`.md`、`.epub`）和设置页「导入文档」。
-- 支持大文本分页、断点续读、编辑（`.txt`/`.md`）、重命名、删除和新建（弹窗可选 `.txt` 或 `.md`）。
-- 默认深色主题，同时提供浅色与「跟随系统」选项（含完整 `values-night`、`forceDarkAllowed=false` 与 `uiMode` 声明）以及英文资源。
-- 支持横滑跟手返回、API 33+ 预测性返回、MiniUI `0.2.0-Beta` 转场动画与 OPPO Watch 表冠滚动。
+- **零权限默认书库**：默认位于应用专属外部目录 `getExternalFilesDir(null)`（含 `BookShelf/` 子目录，异常回退 `filesDir`）；支持 `ACTION_OPEN_DOCUMENT` 单文件导入与 `ACTION_OPEN_DOCUMENT_TREE` 目录导入迁入旧版文档。
+- **可选旧版公共目录直读**：保留 `MANAGE_EXTERNAL_STORAGE` 作为设置页「存储与书库」中的严格可选开关，用于直接访问 `/storage/emulated/0/MiniRead/`，并提供缺少系统授权页时的 ADB 授权提示与复制入口。
+- 支持 `.txt`、`.md` 和 `.epub`（轻量原生零第三方依赖解析、每章独立进度、插图外链查看、不可编辑）。
+- 支持系统 `ACTION_VIEW` 打开方式，按 `SAF` / `MediaStore` / `file://` / 只读 `FileProvider` 分类评估删除能力（禁止删除的提供方禁用入口并明确提示原因）。
+- 支持大文本滑动窗口分页（上限 `6` 页）、断点续读、编辑（`.txt`/`.md`）、重命名、删除与新建（弹窗可选 `.txt` 或 `.md`）。
+- 默认深色主题，提供浅色与「跟随系统」选项（`MiniUiWindowTranslucent`/`Light` 透明主题 + `forceDarkAllowed="false"` + 应用内中英文语言切换）。
+- 接入 `MiniSwipeBackLayout`、`MiniBackDispatcher`、`MiniHomeExit`（`removeTask = true`）、`MiniDialogSwipe` 与 `MiniUI 0.2.2-Beta` `CrownDispatcher`（`STANDARD` / `VERTICAL_WHEEL` / `ROTARY_ENCODER`）。
 
 ## 平台与发布约束
 
-- 原生 Kotlin Android，不使用 H5 或 Electron，保持零多余第三方运行时依赖。
+- 原生 Kotlin Android，保持零多余第三方运行时依赖与零网络权限。
 - `minSdk 23`，`targetSdk 30`，`compileSdk 36`。
-- 自 `0.1.3` 开发规范起，Release 必须通过编译拆分提供 `armeabi-v7a`、`arm64-v8a` 与 `universal` 三个安装包。
-- 关注手表 200dp 级别小屏、60Hz/高刷新率、低内存和低包体。
+- 移除 `android:screenOrientation="portrait"` 以兼容 API 26+ 透明窗口主题（预见性返回桌面实时预览）。
+- Release 通过 ABI 拆分提供 `armeabi-v7a`、`arm64-v8a` 与 `universal` 三个安装包。
+- 关注手表小屏、低内存、后台空闲回收与持久化写入安全性。
 
 ## 已确定的交互规则
 
-- 阅读页和编辑页优先使用整屏内容。
-- 普通页面、文件夹页、章节列表页和文档操作页的空白区域也必须支持横滑。
-- 普通阅读：左向右返回（书架文档回书架、EPUB 章节回章节列表），右向左进入操作页。
-- 书架 / EPUB 章节页：左向右或系统返回回到上级目录；书架长按操作页仅提供置顶/取消置顶；EPUB 章节页右向左进入图书操作页（无编辑）。
-- 编辑模式：左向右保存并回目录，右向左进入编辑操作页。
-- 编辑操作页：提供「退出编辑」和「换行」；超过 10,000 字符时同步显示实时草稿阅读进度并支持表冠调节跳转。
-- 设置页提供排序方式切换（按名称 / 最近阅读 / 最近修改 / 文件大小）与「检查更新」（跳转系统浏览器打开 Releases 页）。
-- 文档操作页支持置顶 / 取消置顶、放入 / 移出书架（非外部、非编辑态）。
-- 删除需要二次确认。
+- 阅读页和编辑页优先使用整屏内容；普通页面空白区域均支持横滑。
+- 主页左向右滑或点击标题直接退出并移除空任务栈；子页面左向右滑或系统返回退回上级，右向左滑进入设置/操作页。
+- 书架 / EPUB 章节页长按及返回层级保持一致；删除需要二次确认。
+- 设置页采用渐进式披露二级结构，并包含零网络 `ACTION_VIEW`「检查更新」（无浏览器弹窗提供复制链接）。
 
 ## 非目标
 
 - 不支持 PDF、DRM 加密 EPUB 或内联图片书籍渲染。
 - 不把整个大文档一次性渲染到内存。
+- 不申请 `INTERNET` 权限或引入网络库。
 - 不把 `adb input roll` 视作真实表冠验收方法。

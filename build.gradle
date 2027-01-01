@@ -11,3 +11,27 @@ buildscript {
 plugins {
     id 'com.android.application' version '9.5.3' apply false
 }
+
+// Verify bundled MiniUI Maven artifacts against their .sha256 sidecars at configuration time.
+def miniUiVer = '0.2.2-Beta'
+def miniUiRepo = file('vendor/miniui/maven/mini/ui')
+['miniui-tokens': ['jar', 'pom', 'module'], 'miniui-view': ['aar', 'pom', 'module']].each { name, exts ->
+    exts.each { ext ->
+        def artifact = new File(miniUiRepo, "${name}/${miniUiVer}/${name}-${miniUiVer}.${ext}")
+        def sidecar = new File(artifact.parentFile, "${artifact.name}.sha256")
+        if (!artifact.isFile() || !sidecar.isFile()) {
+            throw new GradleException("Missing MiniUI artifact or checksum: ${artifact}")
+        }
+        def expected = sidecar.getText('UTF-8').trim().toLowerCase(Locale.ROOT)
+        def md = java.security.MessageDigest.getInstance('SHA-256')
+        artifact.withInputStream { input ->
+            def buf = new byte[8192]
+            int read
+            while ((read = input.read(buf)) != -1) md.update(buf, 0, read)
+        }
+        def actual = md.digest().encodeHex().toString()
+        if (actual != expected) {
+            throw new GradleException("MiniUI SHA-256 mismatch for ${artifact.name}: expected ${expected}, got ${actual}")
+        }
+    }
+}

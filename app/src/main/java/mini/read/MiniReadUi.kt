@@ -3,7 +3,6 @@ package mini.read
 import android.app.Dialog
 import android.content.Context
 import android.text.InputType
-import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -14,7 +13,10 @@ import android.widget.ScrollView
 import mini.ui.MiniAction
 import mini.ui.MiniButtonStyle
 import mini.ui.MiniConfirmStyle
+import mini.ui.MiniDialogSwipe
+import mini.ui.MiniHaptics
 import mini.ui.MiniPageScaffold
+import mini.ui.MiniThemeHelper
 import mini.ui.MiniTokens
 import mini.ui.MiniUi
 import kotlin.math.roundToInt
@@ -22,10 +24,7 @@ import kotlin.math.roundToInt
 internal class MiniReadUi(context: Context, dark: Boolean) {
     val tokens = if (dark) MiniTokens.Dark else MiniTokens.Light
     // Keep native selection handles and action modes aligned with MiniUI theme regardless of system uiMode.
-    val widgetContext = ContextThemeWrapper(
-        context,
-        if (dark) R.style.AppTheme_DarkWidgets else R.style.AppTheme_LightWidgets,
-    )
+    val widgetContext: Context = MiniThemeHelper.wrapWidgetContext(context, dark)
     val components = MiniUi(widgetContext, tokens)
     private val d = tokens.dimensions
     private val c = tokens.colors
@@ -93,6 +92,28 @@ internal class MiniReadUi(context: Context, dark: Boolean) {
         imageTintList = android.content.res.ColorStateList.valueOf(c.accent)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
+
+    fun settingsEntryRow(title: CharSequence, summary: CharSequence, onClick: () -> Unit): View {
+        val chevron = ImageView(widgetContext).apply {
+            val size = dp(18)
+            layoutParams = LinearLayout.LayoutParams(size, size)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageResource(R.drawable.ic_arrow_forward)
+            imageTintList = android.content.res.ColorStateList.valueOf(c.muted)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        return components.itemRow(
+            title = title,
+            subtitle = summary,
+            trailing = chevron,
+            onClick = {
+                MiniHaptics.tap(chevron)
+                onClick()
+            },
+        )
+    }
+
+    fun attachSwipe(dialog: Dialog): Dialog = dialog.also { MiniDialogSwipe.attach(it, tokens) }
 
     fun renameDialog(initialName: String, onSave: (String, done: (Boolean) -> Unit) -> Unit): Dialog {
         val context = widgetContext

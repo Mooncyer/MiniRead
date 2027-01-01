@@ -242,6 +242,8 @@ internal object EpubZip {
                             }
                             output.write(buffer, 0, read)
                         }
+                        output.flush()
+                        output.fd.sync()
                     }
                 }
                 if (temp.renameTo(target) || target.isFile) {
