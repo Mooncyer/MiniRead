@@ -1,7 +1,6 @@
 package mini.read
 
 import android.Manifest
-import android.animation.ArgbEvaluator
 import android.app.Activity
 import android.app.Dialog
 import android.content.ActivityNotFoundException
@@ -70,7 +69,7 @@ import java.util.concurrent.Future
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private data class DirectoryEntry(
+private class DirectoryEntry(
     val file: File,
     val length: Long,
     val lastModified: Long,
@@ -79,7 +78,7 @@ private data class DirectoryEntry(
     val isFolder: Boolean = false,
     val folderItemCount: Int = 0,
 )
-private data class DirectorySnapshotItem(
+private class DirectorySnapshotItem(
     val path: String,
     val name: String,
     val length: Long,
@@ -88,7 +87,12 @@ private data class DirectorySnapshotItem(
     val pinnedAt: Long,
     val isFolder: Boolean,
     val folderItemCount: Int,
-)
+) {
+    fun sameAs(o: DirectorySnapshotItem): Boolean =
+        path == o.path && name == o.name && length == o.length && lastModified == o.lastModified &&
+            lastOpened == o.lastOpened && pinnedAt == o.pinnedAt && isFolder == o.isFolder &&
+            folderItemCount == o.folderItemCount
+}
 private class CachedDirectoryPage(
     val path: String,
     val darkMode: Boolean,
@@ -145,27 +149,27 @@ private class CachedTextReaderPage(
     val scroll: ScrollView,
     val column: LinearLayout,
 )
-private data class LoadedWindow(
+private class LoadedWindow(
     val currentStart: Long,
     val starts: List<Long>,
     val pages: List<Page>,
     val jumpByte: Long?,
     val jumpSourceOffset: Int?,
 )
-private data class ReaderAnchor(val pageStart: Long, val charactersIntoPage: Int, val exactByte: Long?, val atEnd: Boolean)
-private data class EditorAnchor(val utf16Offset: Int, val atEnd: Boolean)
-private data class EditorJump(val offset: Int, val atEnd: Boolean)
-private data class ProgressJump(val index: Utf8CharacterIndex, val character: Long)
-private data class CachedCharacterIndex(val file: File, val modified: Long, val index: Utf8CharacterIndex)
+private class ReaderAnchor(val pageStart: Long, val charactersIntoPage: Int, val exactByte: Long?, val atEnd: Boolean)
+private class EditorAnchor(val utf16Offset: Int, val atEnd: Boolean)
+private class EditorJump(val offset: Int, val atEnd: Boolean)
+private class ProgressJump(val index: Utf8CharacterIndex, val character: Long)
+private class CachedCharacterIndex(val file: File, val modified: Long, val index: Utf8CharacterIndex)
 private sealed class ProgressSource {
     abstract val totalCharacters: Long
-    data class Reader(val index: Utf8CharacterIndex) : ProgressSource() {
+    class Reader(val index: Utf8CharacterIndex) : ProgressSource() {
         override val totalCharacters: Long get() = index.totalCharacters
     }
-    data class Editor(val index: TextCharacterIndex) : ProgressSource() {
+    class Editor(val index: TextCharacterIndex) : ProgressSource() {
         override val totalCharacters: Long get() = index.totalCharacters
     }
-    data class EpubChapter(override val totalCharacters: Long) : ProgressSource()
+    class EpubChapter(override val totalCharacters: Long) : ProgressSource()
 }
 private class ActionProgress(val source: ProgressSource, val value: TextView, position: Long) {
     val crown = ReadingProgress.Crown()
@@ -197,12 +201,7 @@ class MainActivity : Activity() {
     private var progressSaveScheduled = false
     private lateinit var crown: CrownDispatcher
     private val dialogHost = MiniDialogHost { syncCrownTarget() }
-    private val backDispatcher by lazy {
-        MiniBackDispatcher(
-            activity = this,
-            onBackInvoked = { if (!fileOperationRunning) navigateBack() },
-        )
-    }
+    private lateinit var backDispatcher: MiniBackDispatcher
 
     private var screen = Screen.DIRECTORY
     private var actionOrigin = ActionOrigin.READER
@@ -275,7 +274,6 @@ class MainActivity : Activity() {
     private val draftMaxBytes = 4_000_000L
     private val sortModePrefKey = "doc_sort_mode"
     private val themeModePrefKey = "theme_mode"
-    private val releasesUrl = "https://github.com/Mooncyer/MiniRead/releases"
 
     private lateinit var ui: MiniReadUi
     private val colors get() = ui.tokens.colors
@@ -298,12 +296,14 @@ class MainActivity : Activity() {
     private val isEpubReader: Boolean
         get() = activeEpubBook != null && activeEpubChapter != null
 
-    private fun privateAppDirs(): List<File> = buildList {
-        add(filesDir)
-        add(cacheDir)
-        if (Build.VERSION.SDK_INT >= 24) add(dataDir)
-        externalCacheDir?.let(::add)
-        getExternalFilesDir(null)?.let(::add)
+    private fun privateAppDirs(): List<File> {
+        val dirs = ArrayList<File>(5)
+        dirs.add(filesDir)
+        dirs.add(cacheDir)
+        if (Build.VERSION.SDK_INT >= 24) dirs.add(dataDir)
+        externalCacheDir?.let(dirs::add)
+        getExternalFilesDir(null)?.let(dirs::add)
+        return dirs
     }
 
     override fun attachBaseContext(newBase: android.content.Context) {
@@ -323,6 +323,10 @@ class MainActivity : Activity() {
         crownMode = CrownMode.entries.firstOrNull { it.name == prefs.getString("crown_mode", null) } ?: CrownMode.STANDARD
         usePublicLibrary = prefs.getBoolean("use_public_library", false)
         crown = CrownDispatcher(crownMode, prefs.getInt("crown_sensitivity", 4).coerceIn(1, 8).toFloat())
+        backDispatcher = MiniBackDispatcher(
+            activity = this,
+            onBackInvoked = { if (!fileOperationRunning) navigateBack() },
+        )
         ui = MiniReadUi(this, darkMode)
         if (Build.VERSION.SDK_INT >= 29) {
             window.decorView.isForceDarkAllowed = false
@@ -522,7 +526,7 @@ class MainActivity : Activity() {
                 if (isDestroyed || isFinishing || generation != readerGeneration) return@post
                 val book = result.getOrNull()
                 if (book == null) {
-                    toast(getString(R.string.epub_parse_error))
+                    toast(s(S.EPUB_PARSE_ERROR))
                     if (activeExternal) finish() else showDirectory(effectiveDirectory(), NavTransition.SWAP)
                     return@post
                 }
@@ -560,7 +564,7 @@ class MainActivity : Activity() {
                 MiniTransitions.cancelAndReset(root.getChildAt(i))
             }
         }
-        backDispatcher.unregister()
+        if (::backDispatcher.isInitialized) backDispatcher.unregister()
         crown.target = null
         readExecutor.shutdownNow()
         clearAllPageCaches()
@@ -606,17 +610,7 @@ class MainActivity : Activity() {
         if (awaitingStorageSettings) {
             awaitingStorageSettings = false
             refreshDirectoryOnResume = false
-            if (hasPublicStorageAccess()) {
-                usePublicLibrary = true
-                prefs.edit().putBoolean("use_public_library", true).apply()
-                currentDirectory = null
-                clearAllPageCaches()
-                toast(getString(R.string.public_library_granted))
-            } else {
-                usePublicLibrary = false
-                prefs.edit().putBoolean("use_public_library", false).apply()
-                toast(getString(R.string.public_library_missing))
-            }
+            applyPublicStorageResult(hasPublicStorageAccess())
             if (!activeExternal) {
                 ensureDirectoryAsync()
                 showDirectory(effectiveDirectory(), NavTransition.NONE)
@@ -704,55 +698,55 @@ class MainActivity : Activity() {
 
     private fun buildSettingsCache(): CachedSettingsPage {
         val body = ui.column()
-        val themeSummary = getString(
+        val themeSummary = s(
             when (themeMode) {
-                MiniThemeMode.DARK -> R.string.dark_mode
-                MiniThemeMode.LIGHT -> R.string.light_mode
-                MiniThemeMode.SYSTEM -> R.string.follow_system
+                MiniThemeMode.DARK -> S.DARK_MODE
+                MiniThemeMode.LIGHT -> S.LIGHT_MODE
+                MiniThemeMode.SYSTEM -> S.FOLLOW_SYSTEM
             },
         )
         val fontSizeSetting = prefs.getInt("font_size", 4)
         val fontSp = fontSizeSp(fontSizeSetting).toInt()
         val crownSpeed = prefs.getInt("crown_sensitivity", 4).coerceIn(1, 8)
         val crownSummary = if (!crownCustomEnabled) {
-            getString(R.string.crown_summary_native, fontSp)
+            s(S.CROWN_SUMMARY_NATIVE, fontSp)
         } else {
-            val modeShort = getString(
+            val modeShort = s(
                 when (crownMode) {
-                    CrownMode.STANDARD -> R.string.crown_mode_standard_short
-                    CrownMode.VERTICAL_WHEEL -> R.string.crown_mode_wheel_short
-                    CrownMode.ROTARY_ENCODER -> R.string.crown_mode_rotary_short
+                    CrownMode.STANDARD -> S.CROWN_MODE_STANDARD_SHORT
+                    CrownMode.VERTICAL_WHEEL -> S.CROWN_MODE_WHEEL_SHORT
+                    CrownMode.ROTARY_ENCODER -> S.CROWN_MODE_ROTARY_SHORT
                 },
             )
-            getString(R.string.crown_summary_custom, modeShort, crownSpeed, fontSp)
+            s(S.CROWN_SUMMARY_CUSTOM, modeShort, crownSpeed, fontSp)
         }
         val langSummary = when (languageTag) {
-            "zh" -> getString(R.string.lang_zh)
-            "en" -> getString(R.string.lang_en)
-            else -> getString(R.string.lang_system)
+            "zh" -> s(S.LANG_ZH)
+            "en" -> s(S.LANG_EN)
+            else -> s(S.LANG_SYSTEM)
         }
         val libraryPublic = usePublicLibrary && hasPublicStorageAccess()
-        val librarySummary = getString(
-            if (libraryPublic) R.string.library_mode_public else R.string.library_mode_app_private,
+        val librarySummary = s(
+            if (libraryPublic) S.LIBRARY_MODE_PUBLIC else S.LIBRARY_MODE_APP_PRIVATE,
         )
         val versionSummary = currentVersionLabel()
-        body.addView(ui.settingsEntryRow(getString(R.string.section_appearance), themeSummary) {
+        body.addView(ui.settingsEntryRow(s(S.SECTION_APPEARANCE), themeSummary) {
             showAppearanceSettings(transition = NavTransition.PUSH)
         })
-        body.addView(ui.settingsEntryRow(getString(R.string.section_crown), crownSummary) {
+        body.addView(ui.settingsEntryRow(s(S.SECTION_CROWN), crownSummary) {
             showCrownSettings(transition = NavTransition.PUSH)
         })
-        body.addView(ui.settingsEntryRow(getString(R.string.section_language), langSummary) {
+        body.addView(ui.settingsEntryRow(s(S.SECTION_LANGUAGE), langSummary) {
             showLanguageSettings(transition = NavTransition.PUSH)
         })
-        body.addView(ui.settingsEntryRow(getString(R.string.section_library), librarySummary) {
+        body.addView(ui.settingsEntryRow(s(S.SECTION_LIBRARY), librarySummary) {
             showLibrarySettings(transition = NavTransition.PUSH)
         })
-        body.addView(ui.settingsEntryRow(getString(R.string.section_about), versionSummary) {
+        body.addView(ui.settingsEntryRow(s(S.SECTION_ABOUT), versionSummary) {
             showAboutPage(transition = NavTransition.PUSH)
         })
         val scaffold = ui.scrollPage(
-            title = getString(R.string.settings),
+            title = s(S.SETTINGS),
             body = body,
             leadingAction = ui.backIconButton { navigateBack() },
             onTitleClick = { navigateBack() },
@@ -784,29 +778,66 @@ class MainActivity : Activity() {
         val epubBook = activeEpubBook
         val epubChapter = activeEpubChapter
         val body = ui.column()
+        populateActionsBody(body, preview = true, file = file, epubBook = epubBook, epubChapter = epubChapter, origin = previewOrigin, isEpub = isEpub)
+        val title = actionScreenTitle(file, epubBook, epubChapter, previewOrigin, isEpub)
+        return ui.scrollPage(
+            title = title,
+            body = body,
+            leadingAction = ui.backIconButton {},
+        ).page.also { it.setBackgroundColor(colors.background) }
+    }
+
+    private fun actionScreenTitle(
+        file: File?,
+        epubBook: EpubBook?,
+        epubChapter: EpubChapter?,
+        origin: ActionOrigin,
+        isEpub: Boolean,
+    ): String = when {
+        isEpub && epubBook != null && epubChapter != null && origin == ActionOrigin.READER -> chapterTitle(epubChapter)
+        isEpub && epubBook != null -> epubBook.title
+        file != null -> displayTitle(file)
+        else -> externalName
+    }
+
+    private fun populateActionsBody(
+        body: LinearLayout,
+        preview: Boolean,
+        file: File?,
+        epubBook: EpubBook?,
+        epubChapter: EpubChapter?,
+        origin: ActionOrigin,
+        isEpub: Boolean,
+    ) {
         val components = ui.components
-        if (isEpub && epubBook != null && epubChapter != null && previewOrigin == ActionOrigin.READER) {
+        if (isEpub && epubBook != null && epubChapter != null && origin == ActionOrigin.READER) {
             if (epubChapter.index < epubBook.chapters.lastIndex) {
-                body.addView(components.button(getString(R.string.epub_next_chapter), MiniButtonStyle.SECONDARY) {})
+                body.addView(components.button(s(S.EPUB_NEXT_CHAPTER), MiniButtonStyle.SECONDARY) {
+                    if (!preview) openEpubChapter(epubBook.chapters[epubChapter.index + 1], transition = NavTransition.PUSH)
+                })
             }
             if (epubChapter.index > 0) {
-                body.addView(components.button(getString(R.string.epub_prev_chapter), MiniButtonStyle.SECONDARY) {})
+                body.addView(components.button(s(S.EPUB_PREV_CHAPTER), MiniButtonStyle.SECONDARY) {
+                    if (!preview) openEpubChapter(epubBook.chapters[epubChapter.index - 1], transition = NavTransition.POP)
+                })
             }
         }
         if (activeExternal) {
-            body.addView(components.button(getString(R.string.import_to_notes)) {})
+            body.addView(components.button(s(S.IMPORT_TO_NOTES)) {
+                if (!preview) importExternalToLibrary()
+            })
             val source = externalSource
             if (source != null) {
                 val cap = ExternalUriSupport.evaluateDeleteCapability(this, source, privateAppDirs())
                 val canDelete = cap == ExternalDeleteCapability.SAF_DELETE ||
                     cap == ExternalDeleteCapability.MEDIA_STORE ||
                     cap == ExternalDeleteCapability.DIRECT_FILE
-                body.addView(components.button(getString(R.string.delete_original), MiniButtonStyle.DANGER) {}.apply {
-                    isEnabled = canDelete
-                })
+                body.addView(components.button(s(S.DELETE_ORIGINAL), MiniButtonStyle.DANGER) {
+                    if (!preview) confirmDeleteExternalSource(source)
+                }.apply { isEnabled = canDelete })
                 if (!canDelete) {
                     body.addView(TextView(ui.widgetContext).apply {
-                        text = getString(R.string.delete_original_readonly)
+                        text = s(S.DELETE_ORIGINAL_READONLY)
                         textSize = ui.tokens.dimensions.captionSp.toFloat()
                         setTextColor(colors.muted)
                         setPaddingRelative(ui.tokens.dimensions.spaceMd.dp(), 0, ui.tokens.dimensions.spaceMd.dp(), 0)
@@ -814,28 +845,29 @@ class MainActivity : Activity() {
                 }
             }
         } else if (editorMode) {
-            body.addView(components.button(getString(R.string.exit_edit)) {})
-            body.addView(components.button(getString(R.string.insert_newline), MiniButtonStyle.SECONDARY) {})
+            body.addView(components.button(s(S.EXIT_EDIT)) { if (!preview) finishEditing() })
+            body.addView(components.button(s(S.INSERT_NEWLINE), MiniButtonStyle.SECONDARY) { if (!preview) insertNewline() })
         } else if (file != null) {
-            val pinLabel = getString(if (isPinned(file)) R.string.unpin else R.string.pin_to_top)
-            body.addView(components.button(pinLabel, MiniButtonStyle.SECONDARY) {})
-            val shelfLabel = getString(if (isInBookshelf(file)) R.string.remove_from_bookshelf else R.string.add_to_bookshelf)
-            body.addView(components.button(shelfLabel, MiniButtonStyle.SECONDARY) {})
-            body.addView(components.button(getString(R.string.rename), MiniButtonStyle.SECONDARY) {})
-            if (!isEpub) body.addView(components.button(getString(R.string.edit)) {})
-            body.addView(components.button(getString(R.string.delete), MiniButtonStyle.DANGER) {})
+            val pinLabel = s(if (isPinned(file)) S.UNPIN else S.PIN_TO_TOP)
+            val pinBtn = components.button(pinLabel, MiniButtonStyle.SECONDARY) {
+                if (!preview) togglePin(activeFile ?: file)
+            }
+            body.addView(pinBtn)
+            val shelfLabel = s(if (isInBookshelf(file)) S.REMOVE_FROM_BOOKSHELF else S.ADD_TO_BOOKSHELF)
+            val shelfBtn = components.button(shelfLabel, MiniButtonStyle.SECONDARY) {
+                if (!preview) toggleBookshelf(activeFile ?: file)
+            }
+            body.addView(shelfBtn)
+            if (!preview) {
+                actionPinButton = pinBtn
+                actionBookshelfButton = shelfBtn
+            }
+            body.addView(components.button(s(S.RENAME), MiniButtonStyle.SECONDARY) { if (!preview) showRenameDialog() })
+            if (!isEpub) {
+                body.addView(components.button(s(S.EDIT)) { if (!preview) beginEditing() })
+            }
+            body.addView(components.button(s(S.DELETE), MiniButtonStyle.DANGER) { if (!preview) confirmDelete() })
         }
-        val title = when {
-            isEpub && epubBook != null && epubChapter != null && previewOrigin == ActionOrigin.READER -> chapterTitle(epubChapter)
-            isEpub && epubBook != null -> epubBook.title
-            file != null -> displayTitle(file)
-            else -> externalName
-        }
-        return ui.scrollPage(
-            title = title,
-            body = body,
-            leadingAction = ui.backIconButton {},
-        ).page.also { it.setBackgroundColor(colors.background) }
     }
 
     private fun resolveForwardPreviewView(): View? = when {
@@ -942,20 +974,20 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == storageRequestCode) {
-            if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-                usePublicLibrary = true
-                prefs.edit().putBoolean("use_public_library", true).apply()
-                currentDirectory = null
-                clearAllPageCaches()
-                toast(getString(R.string.public_library_granted))
-            } else {
-                usePublicLibrary = false
-                prefs.edit().putBoolean("use_public_library", false).apply()
-                toast(getString(R.string.public_library_missing))
-            }
+            applyPublicStorageResult(grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED })
             ensureDirectoryAsync()
             showDirectory(effectiveDirectory(), NavTransition.NONE)
         }
+    }
+
+    private fun applyPublicStorageResult(granted: Boolean) {
+        usePublicLibrary = granted
+        prefs.edit().putBoolean("use_public_library", granted).apply()
+        if (granted) {
+            currentDirectory = null
+            clearAllPageCaches()
+        }
+        toast(s(if (granted) S.PUBLIC_LIBRARY_GRANTED else S.PUBLIC_LIBRARY_MISSING))
     }
 
     @Suppress("DEPRECATION")
@@ -972,7 +1004,7 @@ class MainActivity : Activity() {
         if (incoming.action == Intent.ACTION_VIEW && incoming.data != null) {
             val uri = incoming.data!!
             if (!ExternalUriSupport.isSafeIncomingUri(uri, privateAppDirs())) {
-                toast(getString(R.string.read_error))
+                toast(s(S.READ_ERROR))
                 return
             }
             activeExternal = true
@@ -998,10 +1030,10 @@ class MainActivity : Activity() {
         val dir = rootDirectory
         val shelf = bookshelfDirectory
         readExecutor.execute {
-            runCatching {
+            try {
                 if (!dir.exists()) dir.mkdirs()
                 if (!shelf.exists()) shelf.mkdirs()
-            }
+            } catch (_: Exception) {}
         }
     }
 
@@ -1032,14 +1064,12 @@ class MainActivity : Activity() {
     }
 
     private fun showPublicLibraryAccessDialog() {
-        val cmd = getString(R.string.public_library_adb_cmd)
-        val message = "${getString(R.string.public_library_tip)}\n\n$cmd"
-        val actions = buildList {
-            add(MiniAction(getString(R.string.open_permission_settings), MiniButtonStyle.PRIMARY) {
+        val cmd = S.PUBLIC_LIBRARY_ADB_CMD
+        val message = "${s(S.PUBLIC_LIBRARY_TIP)}\n\n$cmd"
+        val actions = listOf(
+            MiniAction(s(S.OPEN_PERMISSION_SETTINGS), MiniButtonStyle.PRIMARY) {
                 if (Build.VERSION.SDK_INT >= 30) {
-                    if (!launchAllFilesAccessSettings()) {
-                        toast(getString(R.string.link_open_error))
-                    }
+                    if (!launchAllFilesAccessSettings()) toast(s(S.LINK_OPEN_ERROR))
                 } else {
                     val missing = arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
                         .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
@@ -1053,17 +1083,15 @@ class MainActivity : Activity() {
                         showLibrarySettings(transition = NavTransition.NONE)
                     }
                 }
-            })
-            add(MiniAction(getString(R.string.copy_command), MiniButtonStyle.SECONDARY) {
-                val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText(getString(R.string.use_public_library), cmd))
-                toast(getString(R.string.copied))
-            })
-            add(MiniAction(getString(R.string.cancel), MiniButtonStyle.SECONDARY) {})
-        }
+            },
+            MiniAction(s(S.COPY_COMMAND), MiniButtonStyle.SECONDARY) {
+                copyToClipboard(s(S.USE_PUBLIC_LIBRARY), cmd)
+            },
+            MiniAction(s(S.CANCEL), MiniButtonStyle.SECONDARY) {},
+        )
         showTrackedDialog(
             ui.components.dialog(
-                title = getString(R.string.use_public_library),
+                title = s(S.USE_PUBLIC_LIBRARY),
                 message = message,
                 actions = actions,
                 style = MiniConfirmStyle.CARD,
@@ -1145,7 +1173,7 @@ class MainActivity : Activity() {
             val scaffold = if (isHome) {
                 val settings = ui.components.iconButton(
                     getDrawable(R.drawable.ic_settings)!!,
-                    getString(R.string.settings),
+                    s(S.SETTINGS),
                 ) { showSettings(transition = NavTransition.PUSH) }
                 ui.scrollPage(
                     title = getString(R.string.app_name),
@@ -1154,11 +1182,11 @@ class MainActivity : Activity() {
                     onTitleClick = { MiniHomeExit.finishWithoutTransition(this, removeTask = true) },
                 ).also { scaffold ->
                     ((scaffold.header as? LinearLayout)?.getChildAt(0) as? TextView)?.contentDescription =
-                        getString(R.string.exit_app)
+                        s(S.EXIT_APP)
                 }
             } else {
                 val back = ui.backIconButton { showDirectory(rootDirectory, NavTransition.POP) }
-                val folderTitle = if (isSameDir(directory, bookshelfDirectory)) getString(R.string.bookshelf) else directory.name
+                val folderTitle = if (isSameDir(directory, bookshelfDirectory)) s(S.BOOKSHELF) else directory.name
                 ui.scrollPage(
                     title = folderTitle,
                     body = list,
@@ -1190,7 +1218,7 @@ class MainActivity : Activity() {
         val dir = directory
         val shelfDir = bookshelfDirectory
         val prefsSnapshot = prefs.all
-        val shelfLabel = getString(R.string.bookshelf)
+        val shelfLabel = s(S.BOOKSHELF)
         readExecutor.execute {
             val result = runCatching {
                 if (!dir.exists()) dir.mkdirs()
@@ -1245,7 +1273,7 @@ class MainActivity : Activity() {
                     if (usePublicLibrary && !hasPublicStorageAccess()) {
                         showPermissionMessage(NavTransition.NONE)
                     } else if (list.childCount == 0) {
-                        list.addView(ui.components.status(MiniStatus.ERROR, getString(R.string.storage_error)))
+                        list.addView(ui.components.status(MiniStatus.ERROR, s(S.STORAGE_ERROR)))
                     }
                     return@post
                 }
@@ -1261,7 +1289,7 @@ class MainActivity : Activity() {
                         folderItemCount = entry.folderItemCount,
                     )
                 }
-                if (reusedCache && previousSortMode == sortMode && newSnapshot == pageEntry.snapshot) {
+                if (reusedCache && previousSortMode == sortMode && sameSnapshot(newSnapshot, pageEntry.snapshot)) {
                     return@post
                 }
                 val applyEntries = {
@@ -1270,8 +1298,8 @@ class MainActivity : Activity() {
                     pageEntry.snapshot = newSnapshot
                     list.removeAllViews()
                     if (entries.isEmpty()) {
-                        val emptyTitle = if (isHome) getString(R.string.empty) else getString(R.string.bookshelf_empty)
-                        val emptyDetail = if (isHome) getString(R.string.no_documents) else getString(R.string.bookshelf_empty_hint)
+                        val emptyTitle = if (isHome) s(S.EMPTY) else s(S.BOOKSHELF_EMPTY)
+                        val emptyDetail = if (isHome) s(S.NO_DOCUMENTS) else s(S.BOOKSHELF_EMPTY_HINT)
                         list.addView(ui.components.status(MiniStatus.EMPTY, emptyTitle, emptyDetail))
                     } else {
                         entries.forEach { entry ->
@@ -1314,30 +1342,30 @@ class MainActivity : Activity() {
         val body = ui.column()
         val components = ui.components
         val themeOptions = listOf(
-            MiniThemeMode.DARK to R.string.dark_mode,
-            MiniThemeMode.LIGHT to R.string.light_mode,
-            MiniThemeMode.SYSTEM to R.string.follow_system,
+            MiniThemeMode.DARK to S.DARK_MODE,
+            MiniThemeMode.LIGHT to S.LIGHT_MODE,
+            MiniThemeMode.SYSTEM to S.FOLLOW_SYSTEM,
         )
         val selectedThemeIndex = themeOptions.indexOfFirst { (mode, _) -> mode == themeMode }.coerceAtLeast(0)
         body.addView(
             components.radioGroup(
-                options = themeOptions.map { (_, label) -> getString(label) },
+                options = themeOptions.map { (_, label) -> s(label) },
                 selectedIndex = selectedThemeIndex,
             ) { index ->
                 setThemeMode(themeOptions[index].first)
             },
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
         )
-        body.addView(components.motionSwitchRow(getString(R.string.motion_enabled), motionEnabled) { enabled ->
+        body.addView(components.motionSwitchRow(s(S.MOTION_ENABLED), motionEnabled) { enabled ->
             motionEnabled = enabled
             prefs.edit().putBoolean("motion_enabled", enabled).apply()
         })
-        body.addView(components.motionSwitchRow(getString(R.string.home_swipe_preview), homeSwipePreview) { enabled ->
+        body.addView(components.motionSwitchRow(s(S.HOME_SWIPE_PREVIEW), homeSwipePreview) { enabled ->
             homeSwipePreview = enabled
             prefs.edit().putBoolean("home_swipe_preview", enabled).apply()
         })
         val scaffold = ui.scrollPage(
-            title = getString(R.string.section_appearance),
+            title = s(S.SECTION_APPEARANCE),
             body = body,
             leadingAction = ui.backIconButton { showSettings(transition = NavTransition.POP) },
         )
@@ -1352,15 +1380,15 @@ class MainActivity : Activity() {
         val body = ui.column()
         val components = ui.components
         body.addView(components.seekRow(
-            getString(R.string.font_label), 0..12, prefs.getInt("font_size", 4),
+            s(S.FONT_LABEL), 0..12, prefs.getInt("font_size", 4),
             valueText = { fontSizeSp(it).toInt().toString() },
         ) { prefs.edit().putInt("font_size", it).apply() })
         val modes = listOf(CrownMode.STANDARD, CrownMode.VERTICAL_WHEEL, CrownMode.ROTARY_ENCODER)
         val modeGroup = components.radioGroup(
             listOf(
-                getString(R.string.crown_mode_standard),
-                getString(R.string.crown_mode_wheel),
-                getString(R.string.crown_mode_rotary),
+                s(S.CROWN_MODE_STANDARD),
+                s(S.CROWN_MODE_WHEEL),
+                s(S.CROWN_MODE_ROTARY),
             ),
             modes.indexOf(crownMode).coerceAtLeast(0),
         ) { idx ->
@@ -1369,12 +1397,12 @@ class MainActivity : Activity() {
             syncCrownTarget()
         }.apply { isEnabled = crownCustomEnabled }
         val speedRow = components.seekRow(
-            getString(R.string.crown_sensitivity), 1..8, prefs.getInt("crown_sensitivity", 4),
+            s(S.CROWN_SENSITIVITY), 1..8, prefs.getInt("crown_sensitivity", 4),
         ) {
             prefs.edit().putInt("crown_sensitivity", it).apply()
             syncCrownTarget()
         }.apply { isEnabled = crownCustomEnabled }
-        body.addView(components.motionSwitchRow(getString(R.string.crown_custom_enabled), crownCustomEnabled) { enabled ->
+        body.addView(components.motionSwitchRow(s(S.CROWN_CUSTOM_ENABLED), crownCustomEnabled) { enabled ->
             crownCustomEnabled = enabled
             modeGroup.isEnabled = enabled
             speedRow.isEnabled = enabled
@@ -1384,7 +1412,7 @@ class MainActivity : Activity() {
         body.addView(modeGroup)
         body.addView(speedRow)
         val scaffold = ui.scrollPage(
-            title = getString(R.string.section_crown),
+            title = s(S.SECTION_CROWN),
             body = body,
             leadingAction = ui.backIconButton { showSettings(transition = NavTransition.POP) },
         )
@@ -1398,7 +1426,7 @@ class MainActivity : Activity() {
         val body = ui.column()
         val options = listOf("system", "zh", "en")
         body.addView(ui.components.radioGroup(
-            listOf(getString(R.string.lang_system), getString(R.string.lang_zh), getString(R.string.lang_en)),
+            listOf(s(S.LANG_SYSTEM), s(S.LANG_ZH), s(S.LANG_EN)),
             options.indexOf(languageTag).coerceAtLeast(0),
         ) { idx ->
             val next = options[idx]
@@ -1409,7 +1437,7 @@ class MainActivity : Activity() {
             }
         })
         val scaffold = ui.scrollPage(
-            title = getString(R.string.section_language),
+            title = s(S.SECTION_LANGUAGE),
             body = body,
             leadingAction = ui.backIconButton { showSettings(transition = NavTransition.POP) },
         )
@@ -1422,56 +1450,47 @@ class MainActivity : Activity() {
         setSystemBarsHidden(false)
         val body = ui.column()
         val components = ui.components
-        body.addView(components.button(getString(R.string.import_document)) { launchImporter() })
-        body.addView(components.button(getString(R.string.import_folder), MiniButtonStyle.SECONDARY) { launchFolderImporter() })
-        body.addView(components.button(getString(R.string.new_document), MiniButtonStyle.SECONDARY) { showNewDocumentDialog() })
+        body.addView(components.button(s(S.IMPORT_DOCUMENT)) { launchImporter() })
+        body.addView(components.button(s(S.IMPORT_FOLDER), MiniButtonStyle.SECONDARY) { launchFolderImporter() })
+        body.addView(components.button(s(S.NEW_DOCUMENT), MiniButtonStyle.SECONDARY) { showNewDocumentDialog() })
         lateinit var sortButton: Button
         sortButton = components.button(
-            getString(R.string.sort_mode_value, sortModeLabel(currentSortMode())),
+            s(S.SORT_MODE_VALUE, sortModeLabel(currentSortMode())),
             MiniButtonStyle.SECONDARY,
         ) {
             val next = currentSortMode().next()
             prefs.edit().putString(sortModePrefKey, next.prefValue).apply()
-            sortButton.text = getString(R.string.sort_mode_value, sortModeLabel(next))
+            sortButton.text = s(S.SORT_MODE_VALUE, sortModeLabel(next))
         }
         body.addView(sortButton)
-        body.addView(components.sectionHeader(getString(R.string.library_mode_public)))
+        body.addView(components.sectionHeader(s(S.LIBRARY_MODE_PUBLIC)))
         val publicActive = usePublicLibrary && hasPublicStorageAccess()
         lateinit var publicSwitch: mini.ui.MiniMotionSwitchRow
-        publicSwitch = components.motionSwitchRow(getString(R.string.use_public_library), publicActive) { enabled ->
-            if (!enabled) {
-                usePublicLibrary = false
-                prefs.edit().putBoolean("use_public_library", false).apply()
-                currentDirectory = null
-                clearAllPageCaches()
-                ensureDirectoryAsync()
-                showLibrarySettings(transition = NavTransition.NONE)
-            } else if (hasPublicStorageAccess()) {
-                usePublicLibrary = true
-                prefs.edit().putBoolean("use_public_library", true).apply()
-                currentDirectory = null
-                clearAllPageCaches()
-                ensureDirectoryAsync()
-                showLibrarySettings(transition = NavTransition.NONE)
-            } else {
+        publicSwitch = components.motionSwitchRow(s(S.USE_PUBLIC_LIBRARY), publicActive) { enabled ->
+            if (enabled && !hasPublicStorageAccess()) {
                 publicSwitch.isChecked = false
                 showPublicLibraryAccessDialog()
+            } else {
+                usePublicLibrary = enabled
+                prefs.edit().putBoolean("use_public_library", enabled).apply()
+                currentDirectory = null
+                clearAllPageCaches()
+                ensureDirectoryAsync()
+                showLibrarySettings(transition = NavTransition.NONE)
             }
         }
         body.addView(publicSwitch)
         body.addView(TextView(ui.widgetContext).apply {
-            text = "${getString(R.string.storage_path_label, rootDirectory.absolutePath)}\n${getString(R.string.public_library_tip)}\n${getString(R.string.public_library_adb_cmd)}"
+            text = "${s(S.STORAGE_PATH_LABEL, rootDirectory.absolutePath)}\n${s(S.PUBLIC_LIBRARY_TIP)}\n${S.PUBLIC_LIBRARY_ADB_CMD}"
             textSize = ui.tokens.dimensions.captionSp.toFloat()
             setTextColor(colors.muted)
             setPaddingRelative(ui.tokens.dimensions.spaceMd.dp(), 0, ui.tokens.dimensions.spaceMd.dp(), ui.tokens.dimensions.spaceXs.dp())
         })
-        body.addView(components.button(getString(R.string.copy_command), MiniButtonStyle.SECONDARY) {
-            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText(getString(R.string.use_public_library), getString(R.string.public_library_adb_cmd)))
-            toast(getString(R.string.copied))
+        body.addView(components.button(s(S.COPY_COMMAND), MiniButtonStyle.SECONDARY) {
+            copyToClipboard(s(S.USE_PUBLIC_LIBRARY), S.PUBLIC_LIBRARY_ADB_CMD)
         })
         val scaffold = ui.scrollPage(
-            title = getString(R.string.section_library),
+            title = s(S.SECTION_LIBRARY),
             body = body,
             leadingAction = ui.backIconButton { showSettings(transition = NavTransition.POP) },
         )
@@ -1499,10 +1518,10 @@ class MainActivity : Activity() {
             })
             listOf(
                 currentVersionLabel(),
-                getString(R.string.about_framework),
-                getString(R.string.about_package, packageName),
-                getString(R.string.about_license),
-                getString(R.string.about_privacy),
+                s(S.ABOUT_FRAMEWORK),
+                s(S.ABOUT_PACKAGE, packageName),
+                s(S.ABOUT_LICENSE),
+                s(S.ABOUT_PRIVACY),
             ).forEach { line ->
                 addView(TextView(ui.widgetContext).apply {
                     text = line
@@ -1512,11 +1531,11 @@ class MainActivity : Activity() {
             }
         }
         body.addView(card)
-        body.addView(ui.components.button(getString(R.string.check_updates)) {
+        body.addView(ui.components.button(s(S.CHECK_UPDATES)) {
             openReleasesPage()
         })
         val scaffold = ui.scrollPage(
-            title = getString(R.string.section_about),
+            title = s(S.SECTION_ABOUT),
             body = body,
             leadingAction = ui.backIconButton { showSettings(transition = NavTransition.POP) },
         )
@@ -1564,11 +1583,11 @@ class MainActivity : Activity() {
                 if (book == null) {
                     val err = result.exceptionOrNull()
                     toast(
-                        getString(
+                        s(
                             when (err) {
-                                is EpubDrmException -> R.string.epub_drm_error
-                                is EpubTooLargeException -> R.string.epub_too_large
-                                else -> R.string.epub_parse_error
+                                is EpubDrmException -> S.EPUB_DRM_ERROR
+                                is EpubTooLargeException -> S.EPUB_TOO_LARGE
+                                else -> S.EPUB_PARSE_ERROR
                             },
                         ),
                     )
@@ -1591,16 +1610,16 @@ class MainActivity : Activity() {
         val pct = if (savedTotal > 0L) ReadingProgress.percent(savedChar, savedTotal) else 0
         val label = chapterTitle(chapter)
         val detail = if (savedTotal > 0L) "$label  ·  $pct%" else label
-        return "${getString(R.string.epub_continue_reading)} · $detail"
+        return "${s(S.EPUB_CONTINUE_READING)} · $detail"
     }
 
     private fun formatEpubChapterSubtitle(bookPath: String, chapter: EpubChapter, isLast: Boolean): String? {
         val savedChar = prefs.getLong(ReadingPrefKeys.epubChapterChar(bookPath, chapter.href), 0L)
         val savedTotal = prefs.getLong(ReadingPrefKeys.epubChapterTotal(bookPath, chapter.href), 0L)
-        return buildList {
-            if (isLast) add(getString(R.string.epub_last_read_badge))
-            if (savedTotal > 0L) add("${ReadingProgress.percent(savedChar, savedTotal)}%")
-        }.joinToString("  ·  ").ifEmpty { null }
+        val parts = ArrayList<String>(2)
+        if (isLast) parts.add(s(S.EPUB_LAST_READ_BADGE))
+        if (savedTotal > 0L) parts.add("${ReadingProgress.percent(savedChar, savedTotal)}%")
+        return if (parts.isEmpty()) null else parts.joinToString("  ·  ")
     }
 
     private fun updateEpubChapterRowSubtitle(rowView: View, title: String, subtitle: String?) {
@@ -1708,7 +1727,7 @@ class MainActivity : Activity() {
         }
         val chapterRows = mutableListOf<CachedEpubChapterRow>()
         if (book.chapters.isEmpty()) {
-            body.addView(ui.components.status(MiniStatus.EMPTY, getString(R.string.epub_empty)))
+            body.addView(ui.components.status(MiniStatus.EMPTY, s(S.EPUB_EMPTY)))
         } else {
             book.chapters.forEach { chapter ->
                 val isLast = lastChapter?.href == chapter.href
@@ -1866,13 +1885,13 @@ class MainActivity : Activity() {
 
         cachedEpubReader = null
         column.addView(ui.components.status(MiniStatus.LOADING, chapterTitle(chapter)))
-        val labelFallback = getString(R.string.epub_illustration)
-        val labelCover = getString(R.string.epub_cover_image)
+        val labelFallback = s(S.EPUB_ILLUSTRATION)
+        val labelCover = s(S.EPUB_COVER_IMAGE)
         readExecutor.execute {
             val result = runCatching {
                 EpubChapterParser.parseChapter(book.file, chapter.href) { alt, isCover ->
                     when {
-                        alt.isNotBlank() -> getString(R.string.epub_illustration_labeled, alt)
+                        alt.isNotBlank() -> s(S.EPUB_ILLUSTRATION_LABELED, alt)
                         isCover -> "[$labelCover]"
                         else -> "[$labelFallback]"
                     }
@@ -1886,11 +1905,11 @@ class MainActivity : Activity() {
                     programmaticPageChange = false
                     val err = result.exceptionOrNull()
                     toast(
-                        getString(
+                        s(
                             when (err) {
-                                is EpubTooLargeException -> R.string.epub_too_large
-                                is EpubDrmException -> R.string.epub_drm_error
-                                else -> R.string.epub_parse_error
+                                is EpubTooLargeException -> S.EPUB_TOO_LARGE
+                                is EpubDrmException -> S.EPUB_DRM_ERROR
+                                else -> S.EPUB_PARSE_ERROR
                             },
                         ),
                     )
@@ -1912,47 +1931,32 @@ class MainActivity : Activity() {
         generation: Long,
         fadeIn: Boolean = false,
     ) {
-        val codeBackground = ArgbEvaluator().evaluate(0.1f, colors.background, colors.outline) as Int
+        val codeBackground = blendColor(colors.background, colors.outline, 0.1f)
         val padX = if (resources.configuration.isScreenRound) 0 else 8.dp()
         column.removeAllViews()
         if (content.chunks.isEmpty()) {
-            column.addView(ui.components.status(MiniStatus.EMPTY, getString(R.string.epub_empty)))
+            column.addView(ui.components.status(MiniStatus.EMPTY, s(S.EPUB_EMPTY)))
         } else {
             content.chunks.forEach { chunk ->
-                val view = TextView(ui.widgetContext).apply {
-                    setTextColor(colors.onBackground)
-                    setTextSize(fontSizeSp())
-                    setLineSpacing(2f, 1.18f)
-                    setPadding(padX, 6.dp(), padX, 8.dp())
-                    setTextIsSelectable(true)
-                    setTypeface(Typeface.create("sans", Typeface.NORMAL))
-                    setLinkTextColor(colors.accent)
-                    movementMethod = LinkMovementMethod.getInstance()
-                    text = EpubRenderer.render(
-                        context = ui.widgetContext,
-                        chunk = chunk,
-                        accentColor = colors.accent,
-                        codeBackground = codeBackground,
-                        onImageClick = { zipPath -> openEpubImage(book.file, zipPath) },
-                        onInternalLinkClick = { href -> openEpubInternalLink(book, href) },
-                    )
-                }
-                column.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                column.addView(
+                    buildReaderTextView(
+                        padX,
+                        EpubRenderer.render(
+                            context = ui.widgetContext,
+                            chunk = chunk,
+                            accentColor = colors.accent,
+                            codeBackground = codeBackground,
+                            onImageClick = { zipPath -> openEpubImage(book.file, zipPath) },
+                            onInternalLinkClick = { href -> openEpubInternalLink(book, href) },
+                        ),
+                    ),
+                    LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
+                )
             }
         }
         val footer = buildEpubFooter(book, chapter)
         if (footer != null) column.addView(footer)
-
-        if (fadeIn && MiniTransitions.isEnabled(this) && ui.tokens.motion.stateFadeMs > 0) {
-            column.alpha = 0f
-            column.animate()
-                .alpha(1f)
-                .setDuration(ui.tokens.motion.stateFadeMs.toLong())
-                .setInterpolator(MiniTransitions.interpolator(ui.tokens.motion.standardEasing))
-                .start()
-        } else {
-            column.alpha = 1f
-        }
+        applyFadeIn(column, fadeIn)
 
         scroll.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
@@ -1993,12 +1997,12 @@ class MainActivity : Activity() {
         return ui.column(d.spaceXs).apply {
             setPadding(inset, d.spaceMd.dp(), inset, d.spaceMd.dp())
             if (hasNext) {
-                addView(ui.components.button(getString(R.string.epub_next_chapter), MiniButtonStyle.SECONDARY) {
+                addView(ui.components.button(s(S.EPUB_NEXT_CHAPTER), MiniButtonStyle.SECONDARY) {
                     openEpubChapter(book.chapters[chapter.index + 1], transition = NavTransition.PUSH)
                 })
             }
             if (hasPrev) {
-                addView(ui.components.button(getString(R.string.epub_prev_chapter), MiniButtonStyle.SECONDARY) {
+                addView(ui.components.button(s(S.EPUB_PREV_CHAPTER), MiniButtonStyle.SECONDARY) {
                     openEpubChapter(book.chapters[chapter.index - 1], transition = NavTransition.POP)
                 })
             }
@@ -2017,7 +2021,7 @@ class MainActivity : Activity() {
                 if (isDestroyed || isFinishing || generation != readerGeneration) return@post
                 val imageFile = extracted.getOrNull()
                 if (imageFile == null) {
-                    toast(getString(if (extracted.isFailure) R.string.epub_image_open_error else R.string.epub_image_not_found))
+                    toast(s(if (extracted.isFailure) S.EPUB_IMAGE_OPEN_ERROR else S.EPUB_IMAGE_NOT_FOUND))
                     return@post
                 }
                 val uri = EpubImageProvider.uriFor(this, imageFile)
@@ -2029,7 +2033,7 @@ class MainActivity : Activity() {
                 try {
                     startActivity(intent)
                 } catch (_: ActivityNotFoundException) {
-                    toast(getString(R.string.epub_image_open_error))
+                    toast(s(S.EPUB_IMAGE_OPEN_ERROR))
                 }
             }
         }
@@ -2040,7 +2044,7 @@ class MainActivity : Activity() {
         val target = book.chapters.firstOrNull { it.href == targetHref }
             ?: book.chapters.firstOrNull { it.href.equals(targetHref, ignoreCase = true) }
         if (target == null) {
-            toast(getString(R.string.epub_chapter_not_found))
+            toast(s(S.EPUB_CHAPTER_NOT_FOUND))
             return
         }
         openEpubChapter(target, transition = NavTransition.PUSH)
@@ -2079,17 +2083,17 @@ class MainActivity : Activity() {
     }
 
     private fun chapterTitle(chapter: EpubChapter): String =
-        chapter.title.ifBlank { getString(R.string.epub_chapter_fallback, chapter.index + 1) }
+        chapter.title.ifBlank { s(S.EPUB_CHAPTER_FALLBACK, chapter.index + 1) }
 
     private fun currentSortMode(): DocumentSortMode =
         DocumentSortMode.fromPref(prefs.getString(sortModePrefKey, null))
 
-    private fun sortModeLabel(mode: DocumentSortMode): String = getString(
+    private fun sortModeLabel(mode: DocumentSortMode): String = s(
         when (mode) {
-            DocumentSortMode.NAME -> R.string.sort_by_name
-            DocumentSortMode.LAST_OPENED -> R.string.sort_by_recent
-            DocumentSortMode.LAST_MODIFIED -> R.string.sort_by_modified
-            DocumentSortMode.SIZE -> R.string.sort_by_size
+            DocumentSortMode.NAME -> S.SORT_BY_NAME
+            DocumentSortMode.LAST_OPENED -> S.SORT_BY_RECENT
+            DocumentSortMode.LAST_MODIFIED -> S.SORT_BY_MODIFIED
+            DocumentSortMode.SIZE -> S.SORT_BY_SIZE
         },
     )
 
@@ -2111,11 +2115,11 @@ class MainActivity : Activity() {
             packageManager.getPackageInfo(packageName, 0)
         }
         val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
-        getString(R.string.about_version_code, info.versionName.orEmpty(), code)
-    }.getOrDefault(getString(R.string.current_version, currentVersionName()))
+        s(S.ABOUT_VERSION_CODE, info.versionName.orEmpty(), code)
+    }.getOrDefault(s(S.CURRENT_VERSION, currentVersionName()))
 
     private fun openReleasesPage() {
-        val url = getString(R.string.updates_url)
+        val url = S.UPDATES_URL
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             addCategory(Intent.CATEGORY_BROWSABLE)
         }
@@ -2130,15 +2134,13 @@ class MainActivity : Activity() {
 
     private fun showNoBrowserDialog(url: String) {
         val dialog = ui.components.dialog(
-            title = getString(R.string.check_updates),
-            message = getString(R.string.updates_no_handler, url),
+            title = s(S.CHECK_UPDATES),
+            message = s(S.UPDATES_NO_HANDLER, url),
             actions = listOf(
-                MiniAction(getString(R.string.copy_address), MiniButtonStyle.PRIMARY) {
-                    val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText(getString(R.string.check_updates), url))
-                    toast(getString(R.string.copied))
+                MiniAction(s(S.COPY_ADDRESS), MiniButtonStyle.PRIMARY) {
+                    copyToClipboard(s(S.CHECK_UPDATES), url)
                 },
-                MiniAction(getString(R.string.close), MiniButtonStyle.SECONDARY) {},
+                MiniAction(s(S.CLOSE), MiniButtonStyle.SECONDARY) {},
             ),
             style = MiniConfirmStyle.CARD,
         )
@@ -2347,9 +2349,9 @@ class MainActivity : Activity() {
         setSystemBarsHidden(false)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val body = ui.column()
-        val pinLabel = getString(if (isPinned(folder)) R.string.unpin else R.string.pin_to_top)
+        val pinLabel = s(if (isPinned(folder)) S.UNPIN else S.PIN_TO_TOP)
         body.addView(ui.components.button(pinLabel, MiniButtonStyle.SECONDARY) { togglePin(folder) })
-        val title = if (isSameDir(folder, bookshelfDirectory)) getString(R.string.bookshelf) else folder.name
+        val title = if (isSameDir(folder, bookshelfDirectory)) s(S.BOOKSHELF) else folder.name
         val scaffold = ui.scrollPage(
             title = title,
             body = body,
@@ -2396,7 +2398,6 @@ class MainActivity : Activity() {
         setSystemBarsHidden(false)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val body = ui.column()
-        val components = ui.components
         val file = activeFile
         val epubBook = activeEpubBook
         val epubChapter = activeEpubChapter
@@ -2409,63 +2410,8 @@ class MainActivity : Activity() {
         if (showProgressSlot) {
             body.addView(progressSlot, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
-        if (isEpub && epubBook != null && epubChapter != null && actionOrigin == ActionOrigin.READER) {
-            if (epubChapter.index < epubBook.chapters.lastIndex) {
-                body.addView(components.button(getString(R.string.epub_next_chapter), MiniButtonStyle.SECONDARY) {
-                    openEpubChapter(epubBook.chapters[epubChapter.index + 1], transition = NavTransition.PUSH)
-                })
-            }
-            if (epubChapter.index > 0) {
-                body.addView(components.button(getString(R.string.epub_prev_chapter), MiniButtonStyle.SECONDARY) {
-                    openEpubChapter(epubBook.chapters[epubChapter.index - 1], transition = NavTransition.POP)
-                })
-            }
-        }
-        if (activeExternal) {
-            body.addView(components.button(getString(R.string.import_to_notes)) { importExternalToLibrary() })
-            val source = externalSource
-            if (source != null) {
-                val cap = ExternalUriSupport.evaluateDeleteCapability(this, source, privateAppDirs())
-                val canDelete = cap == ExternalDeleteCapability.SAF_DELETE ||
-                    cap == ExternalDeleteCapability.MEDIA_STORE ||
-                    cap == ExternalDeleteCapability.DIRECT_FILE
-                body.addView(components.button(getString(R.string.delete_original), MiniButtonStyle.DANGER) {
-                    confirmDeleteExternalSource(source)
-                }.apply { isEnabled = canDelete })
-                if (!canDelete) {
-                    body.addView(TextView(ui.widgetContext).apply {
-                        text = getString(R.string.delete_original_readonly)
-                        textSize = ui.tokens.dimensions.captionSp.toFloat()
-                        setTextColor(colors.muted)
-                        setPaddingRelative(ui.tokens.dimensions.spaceMd.dp(), 0, ui.tokens.dimensions.spaceMd.dp(), 0)
-                    })
-                }
-            }
-        } else if (editorMode) {
-            body.addView(components.button(getString(R.string.exit_edit)) { finishEditing() })
-            body.addView(components.button(getString(R.string.insert_newline), MiniButtonStyle.SECONDARY) { insertNewline() })
-        } else if (file != null) {
-            val pinLabel = getString(if (isPinned(file)) R.string.unpin else R.string.pin_to_top)
-            actionPinButton = components.button(pinLabel, MiniButtonStyle.SECONDARY) { togglePin(activeFile ?: file) }.also {
-                body.addView(it)
-            }
-            val inShelf = isInBookshelf(file)
-            val shelfLabel = getString(if (inShelf) R.string.remove_from_bookshelf else R.string.add_to_bookshelf)
-            actionBookshelfButton = components.button(shelfLabel, MiniButtonStyle.SECONDARY) {
-                toggleBookshelf(activeFile ?: file)
-            }.also { body.addView(it) }
-            body.addView(components.button(getString(R.string.rename), MiniButtonStyle.SECONDARY) { showRenameDialog() })
-            if (!isEpub) {
-                body.addView(components.button(getString(R.string.edit)) { beginEditing() })
-            }
-            body.addView(components.button(getString(R.string.delete), MiniButtonStyle.DANGER) { confirmDelete() })
-        }
-        val title = when {
-            isEpub && epubBook != null && epubChapter != null && actionOrigin == ActionOrigin.READER -> chapterTitle(epubChapter)
-            isEpub && epubBook != null -> epubBook.title
-            file != null -> displayTitle(file)
-            else -> externalName
-        }
+        populateActionsBody(body, preview = false, file = file, epubBook = epubBook, epubChapter = epubChapter, origin = actionOrigin, isEpub = isEpub)
+        val title = actionScreenTitle(file, epubBook, epubChapter, actionOrigin, isEpub)
         val scaffold = ui.scrollPage(
             title = title,
             body = body,
@@ -2509,7 +2455,7 @@ class MainActivity : Activity() {
         val nowPinned = !isPinned(file)
         if (!nowPinned) {
             prefs.edit().remove(key).apply()
-            toast(getString(R.string.unpinned))
+            toast(s(S.UNPINNED))
         } else {
             val maxExisting = prefs.all.entries
                 .filter { it.key.startsWith(ReadingPrefKeys.PINNED_AT_PREFIX) }
@@ -2517,12 +2463,12 @@ class MainActivity : Activity() {
                 .maxOrNull() ?: 0L
             val nextPinnedAt = maxOf(System.currentTimeMillis(), maxExisting + 1L)
             prefs.edit().putLong(key, nextPinnedAt).apply()
-            toast(getString(R.string.pinned_to_top))
+            toast(s(S.PINNED_TO_TOP))
         }
         if (actionOrigin == ActionOrigin.DIRECTORY) {
             showDirectory(effectiveDirectory(), NavTransition.POP)
         } else {
-            actionPinButton?.text = getString(if (nowPinned) R.string.unpin else R.string.pin_to_top)
+            actionPinButton?.text = s(if (nowPinned) S.UNPIN else S.PIN_TO_TOP)
         }
     }
 
@@ -2539,39 +2485,23 @@ class MainActivity : Activity() {
                 if (isDestroyed || isFinishing) return@post
                 val target = outcome.getOrNull()
                 if (target == null) {
-                    toast(getString(R.string.storage_error))
+                    toast(s(S.STORAGE_ERROR))
                     return@post
                 }
                 migrateProgressPrefs(file, target)
                 characterIndex = null
                 if (generation == readerGeneration) {
                     activeFile = target
+                    updateActiveTargetCaches(target, DocumentFiles.isEpubName(target.name))
                     if (DocumentFiles.isEpubName(target.name)) {
-                        activeEpubBook = activeEpubBook?.copy(file = target)
-                        cachedEpubChapters?.bookFile = target
-                        cachedEpubReader?.let {
-                            it.bookFile = target
-                            it.bookModified = target.lastModified()
-                        }
                         epubReturnDirectory = if (movingOut) rootDirectory else bookshelfDirectory
-                    } else {
-                        activeReader = FilePageReader(target)
-                        cachedTextReader?.let {
-                            it.file = target
-                            it.fileModified = target.lastModified()
-                            it.fileLength = target.length()
-                        } ?: run {
-                            currentPageStart = prefs.getLong(progressKey(target), 0L).coerceIn(0L, target.length())
-                            currentPageNext = currentPageStart
-                            pageStarts.clear()
-                        }
                     }
-                    toast(getString(if (movingOut) R.string.removed_from_bookshelf else R.string.moved_to_bookshelf))
+                    toast(s(if (movingOut) S.REMOVED_FROM_BOOKSHELF else S.MOVED_TO_BOOKSHELF))
                     if (actionOrigin == ActionOrigin.DIRECTORY) {
                         showDirectory(effectiveDirectory(), NavTransition.POP)
                     } else {
-                        actionBookshelfButton?.text = getString(
-                            if (isInBookshelf(target)) R.string.remove_from_bookshelf else R.string.add_to_bookshelf,
+                        actionBookshelfButton?.text = s(
+                            if (isInBookshelf(target)) S.REMOVE_FROM_BOOKSHELF else S.ADD_TO_BOOKSHELF,
                         )
                     }
                 }
@@ -2687,7 +2617,7 @@ class MainActivity : Activity() {
             setPaddingRelative(inset, d.spaceXs.dp(), inset, d.spaceSm.dp())
         }
         val title = TextView(ui.widgetContext).apply {
-            text = getString(R.string.reading_progress)
+            text = s(S.READING_PROGRESS)
             textSize = ui.tokens.dimensions.bodySp.toFloat()
             setTextColor(colors.onBackground)
             setTypeface(Typeface.DEFAULT, Typeface.BOLD)
@@ -2720,8 +2650,8 @@ class MainActivity : Activity() {
 
     private fun renderActionProgress(progress: ActionProgress) {
         val total = progress.source.totalCharacters
-        progress.value.text = getString(
-            R.string.reading_progress_value,
+        progress.value.text = s(
+            S.READING_PROGRESS_VALUE,
             ReadingProgress.percent(progress.position, total),
             progress.position,
             total,
@@ -2739,7 +2669,7 @@ class MainActivity : Activity() {
                 mainHandler.post {
                     fileOperationRunning = false
                     if (isDestroyed || isFinishing || generation != readerGeneration || activeFile != file) return@post
-                    toast(getString(R.string.edit_too_large))
+                    toast(s(S.EDIT_TOO_LARGE))
                 }
                 return@execute
             }
@@ -2751,7 +2681,7 @@ class MainActivity : Activity() {
                 if (isDestroyed || isFinishing || generation != readerGeneration || activeFile != file) return@post
                 val content = result.getOrNull()
                 if (content == null) {
-                    toast(getString(R.string.read_error))
+                    toast(s(S.READ_ERROR))
                     return@post
                 }
                 editorMode = true
@@ -2915,7 +2845,7 @@ class MainActivity : Activity() {
                 fileOperationRunning = false
                 if (isDestroyed || isFinishing) return@post
                 if (!success) {
-                    toast(getString(R.string.storage_error))
+                    toast(s(S.STORAGE_ERROR))
                     return@post
                 }
                 deleteDraftCache()
@@ -3016,7 +2946,7 @@ class MainActivity : Activity() {
                 val window = result.getOrNull()
                 if (window == null) {
                     loading = false
-                    toast(getString(R.string.read_error))
+                    toast(s(S.READ_ERROR))
                     return@main
                 }
                 programmaticPageChange = true
@@ -3028,16 +2958,7 @@ class MainActivity : Activity() {
                     loadedPages += page
                     column.addView(createReaderPageView(file, page))
                 }
-                if (MiniTransitions.isEnabled(this) && ui.tokens.motion.stateFadeMs > 0) {
-                    column.alpha = 0f
-                    column.animate()
-                        .alpha(1f)
-                        .setDuration(ui.tokens.motion.stateFadeMs.toLong())
-                        .setInterpolator(MiniTransitions.interpolator(ui.tokens.motion.standardEasing))
-                        .start()
-                } else {
-                    column.alpha = 1f
-                }
+                applyFadeIn(column, true)
                 scroll.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
                     override fun onPreDraw(): Boolean {
                         if (scroll.viewTreeObserver.isAlive) scroll.viewTreeObserver.removeOnPreDrawListener(this)
@@ -3076,9 +2997,18 @@ class MainActivity : Activity() {
     }
 
     private fun createReaderPageView(file: File, page: Page): TextView {
-        val codeBackground = ArgbEvaluator().evaluate(0.1f, colors.background, colors.outline) as Int
+        val codeBackground = blendColor(colors.background, colors.outline, 0.1f)
         val padX = if (resources.configuration.isScreenRound) 0 else 8.dp()
-        return TextView(ui.widgetContext).apply {
+        val content: CharSequence = if (file.extension.equals("md", true)) {
+            MarkdownRenderer.render(ui.widgetContext, page.text, page.startFence, colors.accent, codeBackground)
+        } else {
+            page.text
+        }
+        return buildReaderTextView(padX, content)
+    }
+
+    private fun buildReaderTextView(padX: Int, content: CharSequence): TextView =
+        TextView(ui.widgetContext).apply {
             setTextColor(colors.onBackground)
             textSize = fontSizeSp()
             setLineSpacing(2f, 1.18f)
@@ -3087,13 +3017,8 @@ class MainActivity : Activity() {
             setTypeface(Typeface.create("sans", Typeface.NORMAL))
             setLinkTextColor(colors.accent)
             movementMethod = LinkMovementMethod.getInstance()
-            text = if (file.extension.equals("md", true)) {
-                MarkdownRenderer.render(ui.widgetContext, page.text, page.startFence, colors.accent, codeBackground)
-            } else {
-                page.text
-            }
+            text = content
         }
-    }
 
     private fun loadNextPageIfNeeded() {
         val reader = activeReader ?: return
@@ -3343,25 +3268,7 @@ class MainActivity : Activity() {
                         characterIndex = null
                         activeFile = target
                         val isEpub = DocumentFiles.isEpubName(target.name)
-                        if (isEpub) {
-                            activeEpubBook = activeEpubBook?.copy(file = target)
-                            cachedEpubChapters?.bookFile = target
-                            cachedEpubReader?.let {
-                                it.bookFile = target
-                                it.bookModified = target.lastModified()
-                            }
-                        } else {
-                            activeReader = FilePageReader(target)
-                            cachedTextReader?.let {
-                                it.file = target
-                                it.fileModified = target.lastModified()
-                                it.fileLength = target.length()
-                            } ?: run {
-                                currentPageStart = prefs.getLong(progressKey(target), 0L).coerceIn(0L, target.length())
-                                currentPageNext = currentPageStart
-                                pageStarts.clear()
-                            }
-                        }
+                        updateActiveTargetCaches(target, isEpub)
                         done(true)
                         if (!isEpub || (activeEpubBook == null && actionOrigin != ActionOrigin.READER)) {
                             actionHeaderTitle?.text = displayTitle(target)
@@ -3370,7 +3277,7 @@ class MainActivity : Activity() {
                         migrateProgressPrefs(file, target)
                         done(true)
                     } else {
-                        toast(getString(R.string.storage_error))
+                        toast(s(S.STORAGE_ERROR))
                         done(false)
                     }
                 }
@@ -3382,10 +3289,10 @@ class MainActivity : Activity() {
     private fun confirmDelete() {
         val file = activeFile ?: return
         val dialog = ui.components.confirm(
-            title = getString(R.string.delete_confirm),
+            title = s(S.DELETE_CONFIRM),
             message = file.name,
-            confirmLabel = getString(R.string.delete),
-            cancelLabel = getString(R.string.cancel),
+            confirmLabel = s(S.DELETE),
+            cancelLabel = s(S.CANCEL),
             destructive = true,
         ) {
             if (fileOperationRunning) return@confirm
@@ -3397,7 +3304,7 @@ class MainActivity : Activity() {
                     fileOperationRunning = false
                     if (isDestroyed || isFinishing) return@post
                     if (!deleted && stillExists) {
-                        toast(getString(R.string.storage_error))
+                        toast(s(S.STORAGE_ERROR))
                     } else {
                         clearDocumentPrefs(file)
                         clearReaderAndBookCaches()
@@ -3445,7 +3352,7 @@ class MainActivity : Activity() {
         try {
             startActivityForResult(intent, folderImportRequestCode)
         } catch (_: ActivityNotFoundException) {
-            toast(getString(R.string.link_open_error))
+            toast(s(S.LINK_OPEN_ERROR))
         }
     }
 
@@ -3455,7 +3362,7 @@ class MainActivity : Activity() {
         val targetRoot = rootDirectory
         MiniReadExecutors.submitWrite {
             var count = 0
-            runCatching {
+            try {
                 val proj = arrayOf(
                     DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                     DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -3474,12 +3381,12 @@ class MainActivity : Activity() {
                         if (copyUriToFile(childUri, target)) count++ else target.delete()
                     }
                 }
-            }
+            } catch (_: Exception) {}
             mainHandler.post {
                 if (isDestroyed || isFinishing) return@post
                 toast(
-                    if (count > 0) getString(R.string.folder_import_done, count)
-                    else getString(R.string.folder_import_none),
+                    if (count > 0) s(S.FOLDER_IMPORT_DONE, count)
+                    else s(S.FOLDER_IMPORT_NONE),
                 )
                 showDirectory(rootDirectory, NavTransition.POP)
             }
@@ -3497,8 +3404,8 @@ class MainActivity : Activity() {
         if (fileOperationRunning) return
         fileOperationRunning = true
         val safeExt = if (extension == "md") "md" else "txt"
-        val baseNameRes = if (safeExt == "md") R.string.new_markdown_default_name else R.string.new_document_default_name
-        val defaultName = getString(baseNameRes) + ".$safeExt"
+        val baseNameRes = if (safeExt == "md") S.NEW_MARKDOWN_DEFAULT_NAME else S.NEW_DOCUMENT_DEFAULT_NAME
+        val defaultName = s(baseNameRes) + ".$safeExt"
         MiniReadExecutors.submitWrite {
             val result = runCatching {
                 DocumentFiles.createUniqueFile(rootDirectory, defaultName)
@@ -3508,7 +3415,7 @@ class MainActivity : Activity() {
                 if (isDestroyed || isFinishing) return@post
                 val file = result.getOrNull()
                 if (file == null) {
-                    toast(getString(R.string.storage_error))
+                    toast(s(S.STORAGE_ERROR))
                     return@post
                 }
                 activeExternal = false
@@ -3564,7 +3471,7 @@ class MainActivity : Activity() {
             if (!DocumentFiles.isSupportedDocumentName(name)) {
                 mainHandler.post {
                     if (isDestroyed || isFinishing) return@post
-                    toast(getString(R.string.file_type_error))
+                    toast(s(S.FILE_TYPE_ERROR))
                     showLibrarySettings(transition = NavTransition.NONE)
                 }
                 return@submitWrite
@@ -3577,7 +3484,7 @@ class MainActivity : Activity() {
             }.getOrDefault(false)
             mainHandler.post {
                 if (isDestroyed || isFinishing) return@post
-                toast(if (ok) getString(R.string.import_success) else getString(R.string.storage_error))
+                toast(if (ok) s(S.IMPORT_SUCCESS) else s(S.STORAGE_ERROR))
                 showDirectory(rootDirectory, NavTransition.POP)
             }
         }
@@ -3605,7 +3512,7 @@ class MainActivity : Activity() {
         }
         val status = ui.components.status(MiniStatus.LOADING, externalName)
         val body = ui.column().apply { addView(status) }
-        val scaffold = ui.scrollPage(getString(R.string.reading), body)
+        val scaffold = ui.scrollPage(s(S.READING), body)
         mountPage(scaffold.page, NavTransition.NONE, scaffold.scroll)
         readExecutor.execute {
             val temp = File(cacheDir, "opened_${System.currentTimeMillis()}.$extension")
@@ -3617,7 +3524,7 @@ class MainActivity : Activity() {
                     return@post
                 }
                 if (!ok) {
-                    toast(getString(R.string.storage_error))
+                    toast(s(S.STORAGE_ERROR))
                     activeExternal = false
                     externalSource = null
                     externalMimeType = null
@@ -3643,15 +3550,15 @@ class MainActivity : Activity() {
     private fun deleteExternalTemp() {
         val temp = externalTemp
         externalTemp = null
-        if (temp != null) runCatching { temp.delete() }
+        if (temp != null) try { temp.delete() } catch (_: Exception) {}
     }
 
     private fun deleteDraftCache() {
-        runCatching { if (draftCacheFile.exists()) draftCacheFile.delete() }
+        try { if (draftCacheFile.exists()) draftCacheFile.delete() } catch (_: Exception) {}
     }
 
     private fun deleteEpubImageCache() {
-        runCatching { EpubImageProvider.imageCacheDir(this).deleteRecursively() }
+        try { EpubImageProvider.imageCacheDir(this).deleteRecursively() } catch (_: Exception) {}
     }
 
     private fun cleanupOrphanedTempFiles() {
@@ -3659,28 +3566,28 @@ class MainActivity : Activity() {
         val imgDir = EpubImageProvider.imageCacheDir(this)
         val activeTempPath = externalTemp?.absolutePath
         readExecutor.execute {
-            runCatching {
+            try {
                 dir.listFiles { file ->
                     file.isFile && file.name.startsWith("opened_") && file.absolutePath != activeTempPath
                 }?.forEach { it.delete() }
                 if (activeTempPath == null && imgDir.exists()) imgDir.deleteRecursively()
-            }
+            } catch (_: Exception) {}
         }
     }
 
     private fun confirmDeleteExternalSource(source: Uri) {
         val dialog = ui.components.confirm(
-            title = getString(R.string.delete_original),
+            title = s(S.DELETE_ORIGINAL),
             message = externalName,
-            confirmLabel = getString(R.string.delete),
-            cancelLabel = getString(R.string.cancel),
+            confirmLabel = s(S.DELETE),
+            cancelLabel = s(S.CANCEL),
             destructive = true,
         ) {
             MiniReadExecutors.submitWrite {
                 val deleted = ExternalUriSupport.deleteExternalUri(this, source, privateAppDirs())
                 mainHandler.post {
                     if (isDestroyed || isFinishing) return@post
-                    toast(getString(if (deleted) R.string.delete_original_done else R.string.delete_original_failed))
+                    toast(s(if (deleted) S.DELETE_ORIGINAL_DONE else S.DELETE_ORIGINAL_FAILED))
                     if (deleted) {
                         deleteExternalTemp()
                         deleteEpubImageCache()
@@ -3703,7 +3610,7 @@ class MainActivity : Activity() {
         val fallback = if (isEpubMimeType(externalMimeType)) "book.epub" else "document.txt"
         val resolvedName = DocumentFiles.sanitizeFileName(source?.let(::queryDisplayName) ?: externalName, fallback)
         if (!DocumentFiles.isSupportedDocumentName(resolvedName)) {
-            toast(getString(R.string.file_type_error))
+            toast(s(S.FILE_TYPE_ERROR))
             return
         }
         MiniReadExecutors.submitWrite {
@@ -3735,10 +3642,10 @@ class MainActivity : Activity() {
             mainHandler.post {
                 if (isDestroyed || isFinishing) return@post
                 if (!copied) {
-                    toast(getString(R.string.storage_error))
+                    toast(s(S.STORAGE_ERROR))
                     return@post
                 }
-                toast(getString(R.string.import_success))
+                toast(s(S.IMPORT_SUCCESS))
                 deleteExternalTemp()
                 deleteEpubImageCache()
                 activeExternal = false
@@ -3826,10 +3733,10 @@ class MainActivity : Activity() {
     }
 
     private fun folderRow(entry: DirectoryEntry): View {
-        val countText = getString(R.string.folder_item_count, entry.folderItemCount)
-        val subtitle = if (entry.pinnedAt > 0L) "${getString(R.string.pinned_badge)}  ·  $countText" else countText
+        val countText = s(S.FOLDER_ITEM_COUNT, entry.folderItemCount)
+        val subtitle = if (entry.pinnedAt > 0L) "${s(S.PINNED_BADGE)}  ·  $countText" else countText
         return ui.components.itemRow(
-            title = getString(R.string.bookshelf),
+            title = s(S.BOOKSHELF),
             subtitle = subtitle,
             leading = ui.folderLeadingIcon(),
             onLongClick = {
@@ -3845,7 +3752,7 @@ class MainActivity : Activity() {
     private fun documentRow(entry: DirectoryEntry): View {
         val file = entry.file
         val details = ".${file.extension.lowercase(Locale.US)}  ·  ${formatBytes(entry.length)}"
-        val subtitle = if (entry.pinnedAt > 0L) "${getString(R.string.pinned_badge)}  ·  $details" else details
+        val subtitle = if (entry.pinnedAt > 0L) "${s(S.PINNED_BADGE)}  ·  $details" else details
         return ui.components.row(
             title = displayTitle(file),
             subtitle = subtitle,
@@ -3894,18 +3801,7 @@ class MainActivity : Activity() {
         val effectiveTransition = if (motionEnabled) transition else NavTransition.NONE
         when {
             oldView === view -> {
-                for (i in root.childCount - 1 downTo 0) {
-                    val child = root.getChildAt(i)
-                    if (child !== view) {
-                        MiniTransitions.cancelAndReset(child)
-                        root.removeViewAt(i)
-                    }
-                }
-                MiniTransitions.cancelAndReset(view)
-                if (view.parent !== root) {
-                    (view.parent as? ViewGroup)?.removeView(view)
-                    root.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                }
+                attachSolePage(view)
                 onEnd?.invoke()
             }
             effectiveTransition == NavTransition.PUSH && oldView != null -> {
@@ -3918,37 +3814,88 @@ class MainActivity : Activity() {
             effectiveTransition == NavTransition.SWAP && oldView != null -> {
                 MiniTransitions.swapContent(root, view, ui.tokens, onEnd)
             }
-            effectiveTransition == NavTransition.NONE || effectiveTransition == NavTransition.PUSH || effectiveTransition == NavTransition.POP || effectiveTransition == NavTransition.SWAP -> {
-                for (i in root.childCount - 1 downTo 0) {
-                    val child = root.getChildAt(i)
-                    if (child !== view) {
-                        MiniTransitions.cancelAndReset(child)
-                        root.removeViewAt(i)
-                    }
-                }
-                MiniTransitions.cancelAndReset(view)
-                if (view.parent !== root) {
-                    (view.parent as? ViewGroup)?.removeView(view)
-                    root.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                }
-                onEnd?.invoke()
-            }
-            else -> {
-                for (i in root.childCount - 1 downTo 0) {
-                    val child = root.getChildAt(i)
-                    if (child !== view) {
-                        MiniTransitions.cancelAndReset(child)
-                        root.removeViewAt(i)
-                    }
-                }
-                MiniTransitions.cancelAndReset(view)
-                if (view.parent !== root) {
-                    (view.parent as? ViewGroup)?.removeView(view)
-                    root.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                }
+            effectiveTransition == NavTransition.FADE -> {
+                attachSolePage(view)
                 MiniTransitions.enterFadeSlide(view, ui.tokens, fromRight = true, onEnd = onEnd)
             }
+            else -> {
+                attachSolePage(view)
+                onEnd?.invoke()
+            }
         }
+    }
+
+    private fun attachSolePage(view: View) {
+        for (i in root.childCount - 1 downTo 0) {
+            val child = root.getChildAt(i)
+            if (child !== view) {
+                MiniTransitions.cancelAndReset(child)
+                root.removeViewAt(i)
+            }
+        }
+        MiniTransitions.cancelAndReset(view)
+        if (view.parent !== root) {
+            (view.parent as? ViewGroup)?.removeView(view)
+            root.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+    }
+
+    private fun applyFadeIn(view: View, fadeIn: Boolean) {
+        if (fadeIn && MiniTransitions.isEnabled(this) && ui.tokens.motion.stateFadeMs > 0) {
+            view.alpha = 0f
+            view.animate()
+                .alpha(1f)
+                .setDuration(ui.tokens.motion.stateFadeMs.toLong())
+                .setInterpolator(MiniTransitions.interpolator(ui.tokens.motion.standardEasing))
+                .start()
+        } else {
+            view.alpha = 1f
+        }
+    }
+
+    private fun updateActiveTargetCaches(target: File, isEpub: Boolean) {
+        if (isEpub) {
+            activeEpubBook?.file = target
+            cachedEpubChapters?.bookFile = target
+            cachedEpubReader?.let {
+                it.bookFile = target
+                it.bookModified = target.lastModified()
+            }
+        } else {
+            activeReader = FilePageReader(target)
+            cachedTextReader?.let {
+                it.file = target
+                it.fileModified = target.lastModified()
+                it.fileLength = target.length()
+            } ?: run {
+                currentPageStart = prefs.getLong(progressKey(target), 0L).coerceIn(0L, target.length())
+                currentPageNext = currentPageStart
+                pageStarts.clear()
+            }
+        }
+    }
+
+    private fun copyToClipboard(label: String, text: String) {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        toast(s(S.COPIED))
+    }
+
+    private fun sameSnapshot(a: List<DirectorySnapshotItem>, b: List<DirectorySnapshotItem>): Boolean {
+        if (a.size != b.size) return false
+        for (i in a.indices) {
+            if (!a[i].sameAs(b[i])) return false
+        }
+        return true
+    }
+
+    private fun blendColor(from: Int, to: Int, fraction: Float): Int {
+        val inv = 1f - fraction
+        val a = ((Color.alpha(from) * inv + Color.alpha(to) * fraction)).roundToInt()
+        val r = ((Color.red(from) * inv + Color.red(to) * fraction)).roundToInt()
+        val g = ((Color.green(from) * inv + Color.green(to) * fraction)).roundToInt()
+        val b = ((Color.blue(from) * inv + Color.blue(to) * fraction)).roundToInt()
+        return Color.argb(a, r, g, b)
     }
 
     @Suppress("DEPRECATION")

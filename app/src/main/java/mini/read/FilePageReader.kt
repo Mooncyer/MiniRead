@@ -5,7 +5,7 @@ import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 import kotlin.math.min
 
-internal data class Page(
+internal class Page(
     val start: Long,
     val nextStart: Long,
     val text: String,

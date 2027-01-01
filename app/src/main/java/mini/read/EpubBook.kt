@@ -14,15 +14,15 @@ import java.util.zip.ZipFile
 internal class EpubDrmException(message: String) : IOException(message)
 internal class EpubTooLargeException(message: String) : IOException(message)
 
-internal data class EpubChapter(
+internal class EpubChapter(
     val index: Int,
     val title: String,
     val href: String,
     val mediaType: String,
 )
 
-internal data class EpubBook(
-    val file: File,
+internal class EpubBook(
+    var file: File,
     val title: String,
     val author: String?,
     val chapters: List<EpubChapter>,
@@ -41,21 +41,21 @@ internal enum class EpubSpanType {
     IMAGE,
 }
 
-internal data class EpubSpan(
+internal class EpubSpan(
     val type: EpubSpanType,
     val start: Int,
     val end: Int,
     val target: String = "",
 )
 
-internal data class EpubChunk(
+internal class EpubChunk(
     val startChar: Long,
     val charCount: Long,
     val text: String,
     val spans: List<EpubSpan>,
 )
 
-internal data class EpubChapterContent(
+internal class EpubChapterContent(
     val chunks: List<EpubChunk>,
     val totalCharacters: Long,
 ) {
@@ -81,10 +81,8 @@ internal data class EpubChapterContent(
 internal object EpubZip {
     const val MAX_XML_BYTES = 4 * 1024 * 1024
     const val MAX_IMAGE_BYTES = 64 * 1024 * 1024
-    private val FONT_OBFUSCATION_ALGORITHMS = setOf(
-        "http://www.idpf.org/2008/embedding",
-        "http://ns.adobe.com/pdf/enc#RC",
-    )
+    private fun isFontObfuscationAlgo(algo: String): Boolean =
+        algo == "http://www.idpf.org/2008/embedding" || algo == "http://ns.adobe.com/pdf/enc#RC"
 
     fun normalizeZipPath(raw: String): String? {
         val noFragment = raw.substringBefore('#').substringBefore('?').trim()
@@ -196,7 +194,7 @@ internal object EpubZip {
                     }
                     "encryptionmethod" -> if (inEncryptedData) {
                         val algo = token.attr("algorithm").orEmpty()
-                        if (FONT_OBFUSCATION_ALGORITHMS.contains(algo)) isFontObfuscation = true
+                        if (isFontObfuscationAlgo(algo)) isFontObfuscation = true
                     }
                     "cipherreference" -> if (inEncryptedData) {
                         targetRef = token.attr("uri")
@@ -261,11 +259,14 @@ internal object EpubZip {
 
     private fun shortHash(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8))
-        val sb = StringBuilder(12)
+        val hex = "0123456789abcdef"
+        val chars = CharArray(12)
         for (i in 0 until 6) {
-            sb.append(String.format(Locale.US, "%02x", digest[i]))
+            val b = digest[i].toInt() and 0xFF
+            chars[i * 2] = hex[b ushr 4]
+            chars[i * 2 + 1] = hex[b and 0x0F]
         }
-        return sb.toString()
+        return String(chars)
     }
 }
 
@@ -273,11 +274,11 @@ internal object EpubParser {
     private const val TITLE_SCAN_CHAPTER_LIMIT = 120
     private const val TITLE_SCAN_MAX_BYTES = 16 * 1024
 
-    private data class ManifestItem(
+    private class ManifestItem(
         val id: String,
         val href: String,
         val mediaType: String,
-        val properties: Set<String>,
+        val isNav: Boolean,
     )
 
     fun parseMetadata(file: File): EpubBook {
@@ -311,15 +312,10 @@ internal object EpubParser {
                             val id = token.attr("id").orEmpty()
                             val rawHref = token.attr("href").orEmpty()
                             val mediaType = token.attr("media-type").orEmpty().lowercase(Locale.US)
-                            val props = token.attr("properties")
-                                ?.split(Regex("\\s+"))
-                                ?.filter { it.isNotEmpty() }
-                                ?.map { it.lowercase(Locale.US) }
-                                ?.toSet()
-                                .orEmpty()
+                            val isNav = hasWhitespaceToken(token.attr("properties"), "nav")
                             val resolved = EpubZip.resolveRelative(opfPath, rawHref)
                             if (id.isNotEmpty() && resolved != null) {
-                                manifest[id] = ManifestItem(id, resolved, mediaType, props)
+                                manifest[id] = ManifestItem(id, resolved, mediaType, isNav)
                             }
                         }
                         "spine" -> ncxId = token.attr("toc")
@@ -345,7 +341,7 @@ internal object EpubParser {
             }
 
             val tocTitles = LinkedHashMap<String, String>()
-            val navItem = manifest.values.firstOrNull { it.properties.contains("nav") }
+            val navItem = manifest.values.firstOrNull { it.isNav }
             if (navItem != null) {
                 parseNavTitles(zip, navItem.href, tocTitles)
             }
@@ -424,7 +420,7 @@ internal object EpubParser {
                     "nav" -> if (!token.selfClosing) {
                         navDepth++
                         val epubType = token.attr("epub:type") ?: token.attr("type") ?: ""
-                        if (epubType.split(Regex("\\s+")).any { it.equals("toc", ignoreCase = true) }) {
+                        if (hasWhitespaceToken(epubType, "toc")) {
                             inTocNav = true
                         }
                     }
@@ -462,7 +458,7 @@ internal object EpubParser {
     private fun parseNcxTitles(zip: ZipFile, ncxPath: String, out: MutableMap<String, String>) {
         val entry = EpubZip.findEntry(zip, ncxPath) ?: return
         val xml = runCatching { EpubZip.readTextBounded(zip, entry) }.getOrNull() ?: return
-        val labels = ArrayDeque<String>()
+        val labels = ArrayList<String>()
         var currentLabel = StringBuilder()
         var readingLabelText = false
         var inNavLabel = false
@@ -470,7 +466,7 @@ internal object EpubParser {
         MiniHtmlTokenizer.tokenize(xml) { token ->
             when (token) {
                 is XmlToken.OpenTag -> when (token.localName) {
-                    "navpoint" -> if (!token.selfClosing) labels.addLast("")
+                    "navpoint" -> if (!token.selfClosing) labels.add("")
                     "navlabel" -> if (!token.selfClosing) inNavLabel = true
                     "text" -> if (inNavLabel && !token.selfClosing) {
                         readingLabelText = true
@@ -490,12 +486,11 @@ internal object EpubParser {
                         readingLabelText = false
                         val title = collapseWhitespace(currentLabel.toString())
                         if (title.isNotEmpty() && labels.isNotEmpty()) {
-                            labels.removeLast()
-                            labels.addLast(title)
+                            labels[labels.lastIndex] = title
                         }
                     }
                     "navlabel" -> inNavLabel = false
-                    "navpoint" -> if (labels.isNotEmpty()) labels.removeLast()
+                    "navpoint" -> if (labels.isNotEmpty()) labels.removeAt(labels.lastIndex)
                 }
                 is XmlToken.Text -> if (readingLabelText) currentLabel.append(token.value)
             }
@@ -524,7 +519,7 @@ internal object EpubParser {
             if (heading != null) return@tokenize
             when (token) {
                 is XmlToken.OpenTag -> if (activeTag == null && !token.selfClosing &&
-                    token.localName in setOf("h1", "h2", "title")
+                    (token.localName == "h1" || token.localName == "h2" || token.localName == "title")
                 ) {
                     activeTag = token.localName
                     buf.setLength(0)
@@ -552,21 +547,59 @@ internal object EpubParser {
         return lower.endsWith(".xhtml") || lower.endsWith(".html") || lower.endsWith(".htm")
     }
 
-    private fun collapseWhitespace(raw: String): String =
-        raw.replace(Regex("[\\s\\u00A0]+"), " ").trim()
+    private fun hasWhitespaceToken(raw: String?, expected: String): Boolean {
+        if (raw.isNullOrEmpty()) return false
+        var i = 0
+        val len = raw.length
+        while (i < len) {
+            while (i < len && raw[i].isWhitespace()) i++
+            val start = i
+            while (i < len && !raw[i].isWhitespace()) i++
+            if (i > start && raw.substring(start, i).equals(expected, ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    private fun collapseWhitespace(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        var pending = false
+        for (i in raw.indices) {
+            val ch = raw[i]
+            if (ch.isWhitespace() || ch == '\u00A0') {
+                if (sb.isNotEmpty()) pending = true
+            } else {
+                if (pending) {
+                    sb.append(' ')
+                    pending = false
+                }
+                sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
 }
 
 internal object EpubChapterParser {
     private const val CHUNK_TARGET_UTF16 = 12 * 1024
-    private val SKIP_CONTENT_TAGS = setOf("head", "script", "style", "rt", "rp", "noscript")
-    private val BLOCK_TAGS = setOf(
-        "p", "div", "section", "article", "header", "footer", "main", "aside", "nav",
-        "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "ul", "ol", "li", "tr", "figure", "figcaption",
-    )
-    private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "svg")
+    private fun isSkipTag(name: String): Boolean =
+        "|head|script|style|rt|rp|noscript|".contains("|$name|")
 
-    private data class OpenSpan(val type: EpubSpanType, val start: Int, val target: String = "")
-    private data class ListState(val ordered: Boolean, var nextIndex: Int = 1)
+    private fun isBlockTag(name: String): Boolean =
+        "|p|div|section|article|header|footer|main|aside|nav|h1|h2|h3|h4|h5|h6|blockquote|pre|ul|ol|li|tr|figure|figcaption|".contains("|$name|")
+
+    private fun isImageExt(ext: String): Boolean =
+        "|jpg|jpeg|png|gif|webp|bmp|svg|".contains("|$ext|")
+
+    private fun inlineSpanForTag(name: String): EpubSpanType? = when (name) {
+        "b", "strong" -> EpubSpanType.BOLD
+        "i", "em" -> EpubSpanType.ITALIC
+        "s", "del", "strike" -> EpubSpanType.STRIKE
+        "code", "kbd", "samp" -> EpubSpanType.CODE
+        else -> null
+    }
+
+    private class OpenSpan(val type: EpubSpanType, val start: Int, val target: String = "")
+    private class ListState(val ordered: Boolean, var nextIndex: Int = 1)
 
     fun parseChapter(
         file: File,
@@ -599,9 +632,9 @@ internal object EpubChapterParser {
     ): EpubChapterContent {
         val out = StringBuilder()
         val spans = ArrayList<EpubSpan>()
-        val openSpans = ArrayDeque<OpenSpan>()
-        val skipStack = ArrayDeque<String>()
-        val listStack = ArrayDeque<ListState>()
+        val openSpans = ArrayList<OpenSpan>()
+        val skipStack = ArrayList<String>()
+        val listStack = ArrayList<ListState>()
         var preDepth = 0
         var inSvg = false
         var insideAnchorImagePath: String? = null
@@ -675,7 +708,7 @@ internal object EpubChapterParser {
         }
 
         fun pushSpan(type: EpubSpanType, target: String = "") {
-            openSpans.addLast(OpenSpan(type, out.length, target))
+            openSpans.add(OpenSpan(type, out.length, target))
         }
 
         fun popSpan(type: EpubSpanType) {
@@ -698,11 +731,11 @@ internal object EpubChapterParser {
                 is XmlToken.OpenTag -> {
                     val name = token.localName
                     if (skipStack.isNotEmpty()) {
-                        if (name == skipStack.last() && !token.selfClosing) skipStack.addLast(name)
+                        if (name == skipStack.last() && !token.selfClosing) skipStack.add(name)
                         return@tokenize
                     }
-                    if (name in SKIP_CONTENT_TAGS) {
-                        if (!token.selfClosing) skipStack.addLast(name)
+                    if (isSkipTag(name)) {
+                        if (!token.selfClosing) skipStack.add(name)
                         return@tokenize
                     }
                     when (name) {
@@ -736,11 +769,11 @@ internal object EpubChapterParser {
                         }
                         "ul" -> {
                             ensureNewline(doubleBreak = false)
-                            if (!token.selfClosing) listStack.addLast(ListState(ordered = false))
+                            if (!token.selfClosing) listStack.add(ListState(ordered = false))
                         }
                         "ol" -> {
                             ensureNewline(doubleBreak = false)
-                            if (!token.selfClosing) listStack.addLast(ListState(ordered = true))
+                            if (!token.selfClosing) listStack.add(ListState(ordered = true))
                         }
                         "li" -> {
                             ensureNewline(doubleBreak = false)
@@ -763,10 +796,8 @@ internal object EpubChapterParser {
                         "p", "div", "section", "article", "header", "footer", "main", "aside", "tr", "figure", "figcaption" -> {
                             ensureNewline(doubleBreak = name == "p" || name == "figure")
                         }
-                        "b", "strong" -> if (!token.selfClosing) pushSpan(EpubSpanType.BOLD)
-                        "i", "em" -> if (!token.selfClosing) pushSpan(EpubSpanType.ITALIC)
-                        "s", "del", "strike" -> if (!token.selfClosing) pushSpan(EpubSpanType.STRIKE)
-                        "code", "kbd", "samp" -> if (!token.selfClosing) pushSpan(EpubSpanType.CODE)
+                        "b", "strong", "i", "em", "s", "del", "strike", "code", "kbd", "samp" ->
+                            if (!token.selfClosing) inlineSpanForTag(name)?.let { pushSpan(it) }
                         "a" -> if (!token.selfClosing) {
                             insideAnchorImagePath = null
                             val rawHref = token.attr("href").orEmpty().trim()
@@ -781,7 +812,7 @@ internal object EpubChapterParser {
                                     val resolved = EpubZip.resolveRelative(chapterHref, rawHref)
                                     if (resolved != null) {
                                         val ext = resolved.substringAfterLast('.', "").lowercase(Locale.US)
-                                        if (ext in IMAGE_EXTENSIONS) {
+                                        if (isImageExt(ext)) {
                                             pushSpan(EpubSpanType.IMAGE, resolved)
                                         } else {
                                             pushSpan(EpubSpanType.INTERNAL_LINK, resolved)
@@ -795,7 +826,7 @@ internal object EpubChapterParser {
                 is XmlToken.CloseTag -> {
                     val name = token.localName
                     if (skipStack.isNotEmpty()) {
-                        if (name == skipStack.last()) skipStack.removeLast()
+                        if (name == skipStack.last()) skipStack.removeAt(skipStack.lastIndex)
                         return@tokenize
                     }
                     when (name) {
@@ -806,7 +837,7 @@ internal object EpubChapterParser {
                             ensureNewline(doubleBreak = true)
                         }
                         "ul", "ol" -> {
-                            if (listStack.isNotEmpty()) listStack.removeLast()
+                            if (listStack.isNotEmpty()) listStack.removeAt(listStack.lastIndex)
                             ensureNewline(doubleBreak = false)
                         }
                         "h1", "h2" -> {
@@ -821,10 +852,8 @@ internal object EpubChapterParser {
                             popSpan(EpubSpanType.QUOTE)
                             ensureNewline(doubleBreak = true)
                         }
-                        "b", "strong" -> popSpan(EpubSpanType.BOLD)
-                        "i", "em" -> popSpan(EpubSpanType.ITALIC)
-                        "s", "del", "strike" -> popSpan(EpubSpanType.STRIKE)
-                        "code", "kbd", "samp" -> popSpan(EpubSpanType.CODE)
+                        "b", "strong", "i", "em", "s", "del", "strike", "code", "kbd", "samp" ->
+                            inlineSpanForTag(name)?.let { popSpan(it) }
                         "a" -> {
                             if (insideAnchorImagePath != null) {
                                 // Drop wrapping link span when inner <img> already emitted an IMAGE span.
@@ -836,7 +865,7 @@ internal object EpubChapterParser {
                                 popSpan(EpubSpanType.IMAGE)
                             }
                         }
-                        in BLOCK_TAGS -> ensureNewline(doubleBreak = name == "p" || name == "figure")
+                        else -> if (isBlockTag(name)) ensureNewline(doubleBreak = name == "p" || name == "figure")
                     }
                 }
                 is XmlToken.Text -> {
@@ -847,7 +876,7 @@ internal object EpubChapterParser {
 
         // Flush any unclosed formatting spans cleanly.
         while (openSpans.isNotEmpty()) {
-            val popped = openSpans.removeLast()
+            val popped = openSpans.removeAt(openSpans.lastIndex)
             var end = out.length
             while (end > popped.start && out[end - 1].isWhitespace()) end--
             var start = popped.start
@@ -865,7 +894,7 @@ internal object EpubChapterParser {
         return chunkText(fullText, spans)
     }
 
-    private fun discardTopLinkSpan(openSpans: ArrayDeque<OpenSpan>) {
+    private fun discardTopLinkSpan(openSpans: ArrayList<OpenSpan>) {
         for (idx in openSpans.size - 1 downTo 0) {
             when (openSpans[idx].type) {
                 EpubSpanType.EXTERNAL_LINK, EpubSpanType.INTERNAL_LINK, EpubSpanType.IMAGE -> {
@@ -902,7 +931,7 @@ internal object EpubChapterParser {
                 if (span.start >= end) break
                 val s = (span.start - offset).coerceIn(0, slice.length)
                 val e = (span.end - offset).coerceIn(s, slice.length)
-                if (e > s) chunkSpans.add(span.copy(start = s, end = e))
+                if (e > s) chunkSpans.add(EpubSpan(span.type, s, e, span.target))
             }
             chunks.add(EpubChunk(charCursor, sliceChars, slice, chunkSpans))
             charCursor += sliceChars
@@ -913,7 +942,7 @@ internal object EpubChapterParser {
 }
 
 internal sealed class XmlToken {
-    data class OpenTag(
+    class OpenTag(
         val rawName: String,
         val localName: String,
         val attributes: Map<String, String>,
@@ -922,8 +951,8 @@ internal sealed class XmlToken {
         fun attr(name: String): String? = attributes[name.lowercase(Locale.US)]
     }
 
-    data class CloseTag(val rawName: String, val localName: String) : XmlToken()
-    data class Text(val value: String) : XmlToken()
+    class CloseTag(val rawName: String, val localName: String) : XmlToken()
+    class Text(val value: String) : XmlToken()
 }
 
 /**
@@ -932,56 +961,45 @@ internal sealed class XmlToken {
  * - Tolerates unclosed HTML void elements and decodes common HTML named/numeric entities.
  */
 internal object MiniHtmlTokenizer {
-    private val VOID_TAGS = setOf(
-        "area", "base", "br", "col", "embed", "hr", "img", "input",
-        "link", "meta", "param", "source", "track", "wbr",
-    )
+    private fun isVoidTag(name: String): Boolean =
+        "|area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr|".contains("|$name|")
 
-    private val NAMED_ENTITIES = mapOf(
-        "amp" to "&",
-        "lt" to "<",
-        "gt" to ">",
-        "quot" to "\"",
-        "apos" to "'",
-        "nbsp" to "\u00A0",
-        "ensp" to "\u2002",
-        "emsp" to "\u2003",
-        "thinsp" to "\u2009",
-        "ndash" to "\u2013",
-        "mdash" to "\u2014",
-        "hellip" to "\u2026",
-        "lsquo" to "\u2018",
-        "rsquo" to "\u2019",
-        "ldquo" to "\u201C",
-        "rdquo" to "\u201D",
-        "sbquo" to "\u201A",
-        "bdquo" to "\u201E",
-        "laquo" to "\u00AB",
-        "raquo" to "\u00BB",
-        "copy" to "\u00A9",
-        "reg" to "\u00AE",
-        "trade" to "\u2122",
-        "middot" to "\u00B7",
-        "bull" to "\u2022",
-        "times" to "\u00D7",
-        "divide" to "\u00F7",
-        "minus" to "\u2212",
-        "plusmn" to "\u00B1",
-        "deg" to "\u00B0",
-        "sect" to "\u00A7",
-        "para" to "\u00B6",
-        "dagger" to "\u2020",
-        "Dagger" to "\u2021",
-        "prime" to "\u2032",
-        "Prime" to "\u2033",
-        "euro" to "\u20AC",
-        "pound" to "\u00A3",
-        "yen" to "\u00A5",
-        "cent" to "\u00A2",
-        "shy" to "",
-        "zwj" to "\u200D",
-        "zwnj" to "\u200C",
-    )
+    // Packed NUL-separated key/value pairs (keeps bytecode compact compared with a large when/map).
+    private const val NAMED_ENTITIES =
+        "amp\u0000&\u0000lt\u0000<\u0000gt\u0000>\u0000quot\u0000\"\u0000apos\u0000'\u0000" +
+            "nbsp\u0000\u00A0\u0000ensp\u0000\u2002\u0000emsp\u0000\u2003\u0000thinsp\u0000\u2009\u0000" +
+            "ndash\u0000\u2013\u0000mdash\u0000\u2014\u0000hellip\u0000\u2026\u0000" +
+            "lsquo\u0000\u2018\u0000rsquo\u0000\u2019\u0000ldquo\u0000\u201C\u0000rdquo\u0000\u201D\u0000" +
+            "sbquo\u0000\u201A\u0000bdquo\u0000\u201E\u0000laquo\u0000\u00AB\u0000raquo\u0000\u00BB\u0000" +
+            "copy\u0000\u00A9\u0000reg\u0000\u00AE\u0000trade\u0000\u2122\u0000middot\u0000\u00B7\u0000" +
+            "bull\u0000\u2022\u0000times\u0000\u00D7\u0000divide\u0000\u00F7\u0000minus\u0000\u2212\u0000" +
+            "plusmn\u0000\u00B1\u0000deg\u0000\u00B0\u0000sect\u0000\u00A7\u0000para\u0000\u00B6\u0000" +
+            "dagger\u0000\u2020\u0000Dagger\u0000\u2021\u0000prime\u0000\u2032\u0000Prime\u0000\u2033\u0000" +
+            "euro\u0000\u20AC\u0000pound\u0000\u00A3\u0000yen\u0000\u00A5\u0000cent\u0000\u00A2\u0000" +
+            "shy\u0000\u0000zwj\u0000\u200D\u0000zwnj\u0000\u200C"
+
+    private fun lookupNamedEntity(name: String): String? {
+        var pos = 0
+        val len = NAMED_ENTITIES.length
+        var fallback: String? = null
+        while (pos < len) {
+            val kEnd = NAMED_ENTITIES.indexOf('\u0000', pos)
+            if (kEnd < 0) break
+            val vStart = kEnd + 1
+            val vEnd = NAMED_ENTITIES.indexOf('\u0000', vStart).let { if (it < 0) len else it }
+            val kLen = kEnd - pos
+            if (kLen == name.length) {
+                if (NAMED_ENTITIES.regionMatches(pos, name, 0, kLen, ignoreCase = false)) {
+                    return NAMED_ENTITIES.substring(vStart, vEnd)
+                }
+                if (fallback == null && NAMED_ENTITIES.regionMatches(pos, name, 0, kLen, ignoreCase = true)) {
+                    fallback = NAMED_ENTITIES.substring(vStart, vEnd)
+                }
+            }
+            pos = vEnd + 1
+        }
+        return fallback
+    }
 
     fun tokenize(input: String, onToken: (XmlToken) -> Unit) {
         val len = input.length
@@ -1121,7 +1139,7 @@ internal object MiniHtmlTokenizer {
             }
             if (key.isNotEmpty()) attrs[key] = value
         }
-        val selfClosing = explicitSelfClosing || local in VOID_TAGS
+        val selfClosing = explicitSelfClosing || isVoidTag(local)
         return XmlToken.OpenTag(rawName, local, attrs, selfClosing)
     }
 
@@ -1160,7 +1178,7 @@ internal object MiniHtmlTokenizer {
                         String(Character.toChars(it))
                     }
                 }
-                else -> NAMED_ENTITIES[entity] ?: NAMED_ENTITIES[entity.lowercase(Locale.US)]
+                else -> lookupNamedEntity(entity)
             }
             if (decoded != null) {
                 sb.append(decoded)

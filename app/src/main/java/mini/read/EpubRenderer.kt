@@ -35,7 +35,7 @@ internal object EpubRenderer {
         onImageClick: (zipPath: String) -> Unit,
         onInternalLinkClick: (href: String) -> Unit,
     ): SpannableStringBuilder {
-        val linkError = context.getString(R.string.link_open_error)
+        val linkError = context.s(S.LINK_OPEN_ERROR)
         val output = SpannableStringBuilder(chunk.text)
         val len = output.length
         for (span in chunk.spans) {

@@ -26,7 +26,23 @@ internal enum class ExternalDeleteCapability {
 }
 
 internal object ExternalUriSupport {
-    private val MEDIA_ID_REGEX = Regex("^/external/(?:downloads|file|images|video|audio)(?:/media)?/([0-9]+)$")
+    private fun isExternalMediaIdPath(path: String): Boolean {
+        if (!path.startsWith("/external/")) return false
+        var pos = 10
+        val nextSlash = path.indexOf('/', pos)
+        if (nextSlash <= pos) return false
+        val bucket = path.substring(pos, nextSlash)
+        if (bucket != "downloads" && bucket != "file" && bucket != "images" && bucket != "video" && bucket != "audio") {
+            return false
+        }
+        pos = nextSlash + 1
+        if (path.startsWith("media/", pos)) pos += 6
+        if (pos >= path.length) return false
+        for (i in pos until path.length) {
+            if (path[i] !in '0'..'9') return false
+        }
+        return true
+    }
 
     fun isSafeFileUri(uri: Uri, privateDirs: List<File>): Boolean {
         if (!"file".equals(uri.scheme, ignoreCase = true)) return false
@@ -47,7 +63,7 @@ internal object ExternalUriSupport {
         if (!"content".equals(uri.scheme, ignoreCase = true)) return false
         if (uri.authority != MediaStore.AUTHORITY) return false
         val path = uri.path ?: return false
-        return MEDIA_ID_REGEX.matches(path)
+        return isExternalMediaIdPath(path)
     }
 
     fun isSafeIncomingUri(uri: Uri, privateDirs: List<File>): Boolean = when (uri.scheme?.lowercase()) {

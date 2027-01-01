@@ -36,19 +36,22 @@ class DocumentSortingTest {
         assertEquals(listOf("Alpha.md", "beta.txt", "gamma.txt", "zeta.txt"), names)
     }
 
+    private fun SortableDocument.withPin(pin: Long) =
+        SortableDocument(name, length, lastModified, lastOpened, pin, isFolder)
+
     @Test
     fun pinnedItemsStayFirstInNewestPinOrderRegardlessOfSortMode() {
         val withPins = docs.map {
             when (it.name) {
-                "zeta.txt" -> it.copy(pinnedAt = 100L)
-                "gamma.txt" -> it.copy(pinnedAt = 200L)
+                "zeta.txt" -> it.withPin(100L)
+                "gamma.txt" -> it.withPin(200L)
                 else -> it
             }
         }
         val names = DocumentSorting.sort(withPins, DocumentSortMode.SIZE, Locale.US) { it }.map { it.name }
         assertEquals(listOf("gamma.txt", "zeta.txt", "Alpha.md", "beta.txt"), names)
 
-        val unpinned = withPins.map { if (it.name == "gamma.txt") it.copy(pinnedAt = 0L) else it }
+        val unpinned = withPins.map { if (it.name == "gamma.txt") it.withPin(0L) else it }
         val afterUnpin = DocumentSorting.sort(unpinned, DocumentSortMode.SIZE, Locale.US) { it }.map { it.name }
         assertEquals(listOf("zeta.txt", "Alpha.md", "beta.txt", "gamma.txt"), afterUnpin)
     }
@@ -82,7 +85,7 @@ class DocumentSortingTest {
             DocumentSorting.sort(combined, DocumentSortMode.LAST_OPENED, Locale.US) { it }.map { it.name },
         )
 
-        val pinnedCombined = docs + folder.copy(pinnedAt = 500L)
+        val pinnedCombined = docs + folder.withPin(500L)
         assertEquals(
             listOf("BookShelf", "Alpha.md", "beta.txt", "gamma.txt", "zeta.txt"),
             DocumentSorting.sort(pinnedCombined, DocumentSortMode.SIZE, Locale.US) { it }.map { it.name },

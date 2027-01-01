@@ -121,9 +121,19 @@ internal object ReadingPrefKeys {
 
 internal object DocumentFiles {
     const val BOOKSHELF_DIR_NAME = "BookShelf"
-    private val INVALID_CHARS = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
     private const val MAX_FILE_NAME_BYTES = 200
     private val UNIQUE_LOCK = Any()
+
+    private fun replaceInvalidChars(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (i in input.indices) {
+            val ch = input[i]
+            val invalid = ch < ' ' || ch == '\u007F' || ch == '\\' || ch == '/' ||
+                ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|'
+            sb.append(if (invalid) '_' else ch)
+        }
+        return sb.toString()
+    }
 
     fun isEpubName(name: String): Boolean =
         name.lowercase(Locale.US).endsWith(".epub")
@@ -191,7 +201,7 @@ internal object DocumentFiles {
         val input = raw?.trim().orEmpty()
         if (input.isEmpty()) return safeFallback
         val baseSegment = input.substringAfterLast('/').substringAfterLast('\\')
-        val cleaned = baseSegment.replace(INVALID_CHARS, "_").trim().trimStart('.')
+        val cleaned = replaceInvalidChars(baseSegment).trim().trimStart('.')
         if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") return safeFallback
         val dot = cleaned.lastIndexOf('.')
         return if (dot > 0 && dot < cleaned.lastIndex) {
@@ -210,7 +220,7 @@ internal object DocumentFiles {
     /** Sanitizes the editable stem entered in the rename dialog (without extension). */
     fun sanitizeDocumentBaseName(raw: String, extension: String): String {
         val baseSegment = raw.trim().substringAfterLast('/').substringAfterLast('\\')
-        val cleaned = baseSegment.replace(INVALID_CHARS, "_").trim().trimStart('.').trimEnd('.')
+        val cleaned = replaceInvalidChars(baseSegment).trim().trimStart('.').trimEnd('.')
         if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") return ""
         val extBytes = (if (extension.isNotEmpty()) ".$extension" else "").toByteArray(Charsets.UTF_8).size
         val maxStemBytes = (MAX_FILE_NAME_BYTES - extBytes).coerceAtLeast(1)
@@ -232,20 +242,12 @@ internal object DocumentFiles {
     /** Computes a non-existing target file name inside [directory] without altering extension style. */
     fun uniqueFile(directory: File, rawName: String, fallback: String = "document.txt"): File {
         val safeName = sanitizeFileName(rawName, fallback)
-        val dot = safeName.lastIndexOf('.')
-        val hasExtension = dot > 0 && dot < safeName.lastIndex
-        val base = if (hasExtension) safeName.substring(0, dot) else safeName
-        val extSuffix = if (hasExtension) safeName.substring(dot) else ""
-        var candidate = safeChildFile(directory, safeName, fallback)
-        var index = 2
-        while (candidate.exists()) {
-            val suffix = " ($index)$extSuffix"
-            val maxBaseBytes = (MAX_FILE_NAME_BYTES - suffix.toByteArray(Charsets.UTF_8).size).coerceAtLeast(1)
-            val truncatedBase = truncateUtf8(base, maxBaseBytes).ifEmpty { "document" }
-            candidate = safeChildFile(directory, truncatedBase + suffix, fallback)
+        var index = 1
+        while (true) {
+            val candidate = safeChildFile(directory, indexedName(safeName, index), fallback)
+            if (!candidate.exists()) return candidate
             index++
         }
-        return candidate
     }
 
     /** Atomically reserves a unique file inside [directory] so concurrent imports cannot collide. */
@@ -255,25 +257,24 @@ internal object DocumentFiles {
         }
         synchronized(UNIQUE_LOCK) {
             val safeName = sanitizeFileName(rawName, fallback)
-            val dot = safeName.lastIndexOf('.')
-            val hasExtension = dot > 0 && dot < safeName.lastIndex
-            val base = if (hasExtension) safeName.substring(0, dot) else safeName
-            val extSuffix = if (hasExtension) safeName.substring(dot) else ""
             var index = 1
             while (true) {
-                val candidateName = if (index == 1) {
-                    safeName
-                } else {
-                    val suffix = " ($index)$extSuffix"
-                    val maxBaseBytes = (MAX_FILE_NAME_BYTES - suffix.toByteArray(Charsets.UTF_8).size).coerceAtLeast(1)
-                    val truncatedBase = truncateUtf8(base, maxBaseBytes).ifEmpty { "document" }
-                    truncatedBase + suffix
-                }
-                val candidate = safeChildFile(directory, candidateName, fallback)
+                val candidate = safeChildFile(directory, indexedName(safeName, index), fallback)
                 if (candidate.createNewFile()) return candidate
                 index++
             }
         }
+    }
+
+    private fun indexedName(safeName: String, index: Int): String {
+        if (index <= 1) return safeName
+        val dot = safeName.lastIndexOf('.')
+        val hasExtension = dot > 0 && dot < safeName.lastIndex
+        val base = if (hasExtension) safeName.substring(0, dot) else safeName
+        val extSuffix = if (hasExtension) safeName.substring(dot) else ""
+        val suffix = " ($index)$extSuffix"
+        val maxBaseBytes = (MAX_FILE_NAME_BYTES - suffix.toByteArray(Charsets.UTF_8).size).coerceAtLeast(1)
+        return truncateUtf8(base, maxBaseBytes).ifEmpty { "document" } + suffix
     }
 
     private fun truncateUtf8(text: String, maxBytes: Int): String {

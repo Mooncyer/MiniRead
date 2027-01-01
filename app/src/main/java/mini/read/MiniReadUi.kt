@@ -80,7 +80,7 @@ internal class MiniReadUi(context: Context, dark: Boolean) {
     fun backIconButton(onClick: () -> Unit): ImageButton =
         components.iconButton(
             widgetContext.getDrawable(R.drawable.ic_arrow_back)!!,
-            widgetContext.getString(R.string.back),
+            widgetContext.s(S.BACK),
             onClick,
         )
 
@@ -121,12 +121,12 @@ internal class MiniReadUi(context: Context, dark: Boolean) {
         val dialogRef = arrayOfNulls<Dialog>(1)
         val input = components.textField(
             initialText = initialName,
-            hint = context.getString(R.string.rename_hint),
+            hint = context.s(S.RENAME_HINT),
             singleLine = true,
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
         )
         val saveAction = MiniAction(
-            label = context.getString(R.string.save),
+            label = context.s(S.SAVE),
             style = MiniButtonStyle.PRIMARY,
             dismissOnClick = false,
             onClick = {
@@ -140,7 +140,7 @@ internal class MiniReadUi(context: Context, dark: Boolean) {
             },
         )
         val cancelAction = MiniAction(
-            label = context.getString(R.string.cancel),
+            label = context.s(S.CANCEL),
             style = MiniButtonStyle.SECONDARY,
             dismissOnClick = false,
             onClick = {
@@ -148,7 +148,7 @@ internal class MiniReadUi(context: Context, dark: Boolean) {
             },
         )
         return components.dialog(
-            title = context.getString(R.string.rename),
+            title = context.s(S.RENAME),
             content = input,
             actions = listOf(saveAction, cancelAction),
             style = MiniConfirmStyle.CARD,
@@ -157,11 +157,11 @@ internal class MiniReadUi(context: Context, dark: Boolean) {
 
     fun newDocumentTypeDialog(onSelect: (extension: String) -> Unit): Dialog =
         components.dialog(
-            title = widgetContext.getString(R.string.new_document),
+            title = widgetContext.s(S.NEW_DOCUMENT),
             actions = listOf(
                 MiniAction(label = ".txt", style = MiniButtonStyle.PRIMARY) { onSelect("txt") },
                 MiniAction(label = ".md", style = MiniButtonStyle.SECONDARY) { onSelect("md") },
-                MiniAction(label = widgetContext.getString(R.string.cancel), style = MiniButtonStyle.SECONDARY) {},
+                MiniAction(label = widgetContext.s(S.CANCEL), style = MiniButtonStyle.SECONDARY) {},
             ),
             style = MiniConfirmStyle.CARD,
         )

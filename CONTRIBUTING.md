@@ -24,13 +24,13 @@ Windows PowerShell：
 .\gradlew.bat testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
 ```
 
-如已配置私有签名 keystore，可额外运行（将生成 `armeabi-v7a`、`arm64-v8a`、`universal` 三个 Release 安装包）：
+如已配置私有签名 keystore，可额外运行（生成单个 `app-release.apk`；如无必要，不再提供 ABI 分包；APK 文件命名应形如 `MiniRead-v0.2.1-Beta.apk`（无分包）或 `MiniRead-v0.2.1-Beta-armeabi-v7a.apk`（如有分包））：
 
 ```bash
 ./gradlew assembleRelease
 ```
 
-推送与 PR 会自动触发 [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)。Debug 构建不需要 keystore。Release 拆分包与签名配置见 [`docs/BUILDING.md`](docs/BUILDING.md)。
+推送与 PR 会自动触发 [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)。Debug 构建不需要 keystore。Release 构建与签名配置见 [`docs/BUILDING.md`](docs/BUILDING.md)。
 
 ## Issue 报告
 

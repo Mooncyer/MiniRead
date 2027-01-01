@@ -55,7 +55,9 @@ class FilePageReaderTest {
             assertEquals(current.start, previous.nextStart)
             assertEquals(starts[starts.indexOf(saved) - 1], previous.start)
             val restored = reader.readPage(previous.start)
-            assertEquals(previous, restored)
+            assertEquals(previous.start, restored.start)
+            assertEquals(previous.nextStart, restored.nextStart)
+            assertEquals(previous.text, restored.text)
             assertEquals(current.start, restored.nextStart)
             assertEquals(readAfter(reader, previous.start), previous.text + current.text + readAfter(reader, current.nextStart))
         }
@@ -65,7 +67,10 @@ class FilePageReaderTest {
     fun emptyFileAndBeginningHaveNoPreviousPage() {
         withDocument("") { file ->
             val reader = FilePageReader(file)
-            assertEquals(Page(0L, 0L, ""), reader.readPage(0))
+            val emptyPage = reader.readPage(0)
+            assertEquals(0L, emptyPage.start)
+            assertEquals(0L, emptyPage.nextStart)
+            assertEquals("", emptyPage.text)
             assertEquals(listOf(0L), reader.pageStartsUntil(0L))
         }
         withDocument("开头🙂\n结尾") { file ->
