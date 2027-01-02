@@ -1,5 +1,11 @@
 # 变更记录
 
+## 0.2.2
+
+- **四种排序分离升序 / 降序变体**：`DocumentSortMode` 扩展为 8 个独立枚举变体（`NAME_ASC`/`NAME_DESC`、`LAST_OPENED_DESC`/`LAST_OPENED_ASC`、`LAST_MODIFIED_DESC`/`LAST_MODIFIED_ASC`、`SIZE_DESC`/`SIZE_ASC`），兼容旧版 4 个偏好值（`name`→`NAME_ASC`，其余 3 项→`*_DESC`）；`LAST_OPENED_ASC` 下未阅读文档继续置后并按名称升序兜底，置顶项与文件夹规则保持一致。在「书库与存储」中拆分为「排序：…」维度按钮与「顺序：升序/降序」切换按钮。
+- **编辑模式左右滑手势修复与 MiniUI `0.2.4` 同步**：同步内置 `vendor/miniui/` 至 `0.2.4`（SHA-256 校验通过），启用 `root.protectEditTextOnFullScreenSwipe = false`，配合既有 `isControlProtected`（仅在有选区时保护拖拽）及 `MiniSwipeBackLayout` 的 `requestDisallowInterceptTouchEvent` 安全接管，恢复编辑模式在软键盘展开/收起下的全屏左滑（进入操作页）与全屏右滑（保存并返回目录）手势；并在编辑模式异步保存期间保留 `previewView` 与不透明 `root` 背景，修复右滑返回目录时短暂闪现桌面的问题（转场完成后恢复透明底以保留主页返回桌面预览）。
+- **构建与版本**：`versionCode` 升至 `10`、`versionName` 升至 `0.2.2`；无 ABI 分包，签名 Release 包 `MiniRead-v0.2.2.apk`（143,601 B）。
+
 ## 0.2.1
 
 - **MiniUI `0.2.2-Beta` 全栈升级与预见性返回桌面**：升级内置 `vendor/miniui/` 至 `0.2.2-Beta`（Maven ZIP SHA-256 `fb2c040cfdb26fe1a62740c243f9a7aec44857941e2d4e61111c9c731543461c`），配置期执行 `.sha256` 校验并通过 `-text` 保留原始字节；接入 `MiniSwipeBackLayout`、`MiniBackDispatcher`、`MiniHomeExit.finishWithoutTransition(this, removeTask = true)`、`MiniWindowBars`、`MiniDialogHost`、`MiniDialogSwipe`、`MiniScrollState`、`MiniThemeHelper` 与 `MiniUiWindowTranslucent`/`Light` 透明窗口主题（移除 `android:screenOrientation="portrait"` 以兼容 API 26+）；换用新 XML 自适应应用图标。

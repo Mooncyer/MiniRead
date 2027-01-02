@@ -13,7 +13,7 @@ plugins {
 }
 
 // Verify bundled MiniUI Maven artifacts against their .sha256 sidecars at configuration time.
-def miniUiVer = '0.2.3'
+def miniUiVer = '0.2.4'
 def miniUiRepo = file('vendor/miniui/maven/mini/ui')
 ['miniui-tokens': ['jar', 'pom', 'module'], 'miniui-view': ['aar', 'pom', 'module']].each { name, exts ->
     exts.each { ext ->

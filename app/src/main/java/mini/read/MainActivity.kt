@@ -334,6 +334,7 @@ class MainActivity : Activity() {
         root = MiniSwipeBackLayout(this, ui.tokens).apply {
             setBackgroundColor(Color.TRANSPARENT)
             fullScreenSwipeEnabled = true
+            protectEditTextOnFullScreenSwipe = false
             hapticFeedbackEnabledOnCommit = true
             callbacks = object : MiniSwipeBackCallbacks {
                 override fun canSwipeBack(): Boolean = !fileOperationRunning && shouldInterceptBack()
@@ -343,7 +344,10 @@ class MainActivity : Activity() {
                 override fun onSwipeBackCommitted(dragOffsetX: Float, previewView: View?) {
                     if (!fileOperationRunning) {
                         navigateBack()
-                        if (previewView != null && previewView !== activePageView && previewView.parent === root) {
+                        if (fileOperationRunning) {
+                            // Keep an opaque backdrop and any preview behind activePageView until async save completes.
+                            root.setBackgroundColor(colors.background)
+                        } else if (previewView != null && previewView !== activePageView && previewView.parent === root) {
                             root.removeView(previewView)
                             previewView.translationX = 0f
                         }
@@ -1454,15 +1458,29 @@ class MainActivity : Activity() {
         body.addView(components.button(s(S.IMPORT_FOLDER), MiniButtonStyle.SECONDARY) { launchFolderImporter() })
         body.addView(components.button(s(S.NEW_DOCUMENT), MiniButtonStyle.SECONDARY) { showNewDocumentDialog() })
         lateinit var sortButton: Button
+        lateinit var sortOrderButton: Button
+        val refreshSortButtons = { mode: DocumentSortMode ->
+            sortButton.text = s(S.SORT_MODE_VALUE, sortFieldLabel(mode.field))
+            sortOrderButton.text = s(S.SORT_ORDER_VALUE, sortOrderLabel(mode.ascending))
+        }
         sortButton = components.button(
-            s(S.SORT_MODE_VALUE, sortModeLabel(currentSortMode())),
+            s(S.SORT_MODE_VALUE, sortFieldLabel(currentSortMode().field)),
             MiniButtonStyle.SECONDARY,
         ) {
-            val next = currentSortMode().next()
+            val next = currentSortMode().nextField()
             prefs.edit().putString(sortModePrefKey, next.prefValue).apply()
-            sortButton.text = s(S.SORT_MODE_VALUE, sortModeLabel(next))
+            refreshSortButtons(next)
+        }
+        sortOrderButton = components.button(
+            s(S.SORT_ORDER_VALUE, sortOrderLabel(currentSortMode().ascending)),
+            MiniButtonStyle.SECONDARY,
+        ) {
+            val next = currentSortMode().toggleOrder()
+            prefs.edit().putString(sortModePrefKey, next.prefValue).apply()
+            refreshSortButtons(next)
         }
         body.addView(sortButton)
+        body.addView(sortOrderButton)
         body.addView(components.sectionHeader(s(S.LIBRARY_MODE_PUBLIC)))
         val publicActive = usePublicLibrary && hasPublicStorageAccess()
         lateinit var publicSwitch: mini.ui.MiniMotionSwitchRow
@@ -2088,14 +2106,17 @@ class MainActivity : Activity() {
     private fun currentSortMode(): DocumentSortMode =
         DocumentSortMode.fromPref(prefs.getString(sortModePrefKey, null))
 
-    private fun sortModeLabel(mode: DocumentSortMode): String = s(
-        when (mode) {
-            DocumentSortMode.NAME -> S.SORT_BY_NAME
-            DocumentSortMode.LAST_OPENED -> S.SORT_BY_RECENT
-            DocumentSortMode.LAST_MODIFIED -> S.SORT_BY_MODIFIED
-            DocumentSortMode.SIZE -> S.SORT_BY_SIZE
+    private fun sortFieldLabel(field: DocumentSortField): String = s(
+        when (field) {
+            DocumentSortField.NAME -> S.SORT_BY_NAME
+            DocumentSortField.LAST_OPENED -> S.SORT_BY_RECENT
+            DocumentSortField.LAST_MODIFIED -> S.SORT_BY_MODIFIED
+            DocumentSortField.SIZE -> S.SORT_BY_SIZE
         },
     )
+
+    private fun sortOrderLabel(ascending: Boolean): String =
+        s(if (ascending) S.SORT_ASC else S.SORT_DESC)
 
     private fun currentVersionName(): String = runCatching {
         val info = if (Build.VERSION.SDK_INT >= 33) {
@@ -2846,6 +2867,34 @@ class MainActivity : Activity() {
                 if (isDestroyed || isFinishing) return@post
                 if (!success) {
                     toast(s(S.STORAGE_ERROR))
+                    val edPage = editorPage
+                    if (edPage != null && edPage.translationX != 0f) {
+                        val span = root.width.coerceAtLeast(1).toFloat()
+                        val dur = MiniTransitions.settleDuration(
+                            remaining = edPage.translationX,
+                            span = span,
+                            fullMs = ui.tokens.motion.pageExitMs.toLong(),
+                            minMs = ui.tokens.motion.minSettleMs.toLong(),
+                        )
+                        MiniTransitions.settle(
+                            edPage,
+                            horizontal = true,
+                            target = 0f,
+                            durationMs = dur,
+                            interpolator = MiniTransitions.interpolator(ui.tokens.motion.standardEasing),
+                        ) {
+                            for (i in root.childCount - 1 downTo 0) {
+                                val child = root.getChildAt(i)
+                                if (child !== edPage) {
+                                    MiniTransitions.cancelAndReset(child)
+                                    root.removeViewAt(i)
+                                }
+                            }
+                            root.setBackgroundColor(Color.TRANSPARENT)
+                        }
+                    } else {
+                        root.setBackgroundColor(Color.TRANSPARENT)
+                    }
                     return@post
                 }
                 deleteDraftCache()
@@ -3799,28 +3848,32 @@ class MainActivity : Activity() {
         syncBackCallback()
         syncCrownTarget()
         val effectiveTransition = if (motionEnabled) transition else NavTransition.NONE
+        val wrappedOnEnd: () -> Unit = {
+            if (!fileOperationRunning) root.setBackgroundColor(Color.TRANSPARENT)
+            onEnd?.invoke()
+        }
         when {
             oldView === view -> {
                 attachSolePage(view)
-                onEnd?.invoke()
+                wrappedOnEnd()
             }
             effectiveTransition == NavTransition.PUSH && oldView != null -> {
-                MiniTransitions.pushHorizontal(root, oldView, view, ui.tokens, onEnd)
+                MiniTransitions.pushHorizontal(root, oldView, view, ui.tokens, wrappedOnEnd)
             }
             effectiveTransition == NavTransition.POP && oldView != null -> {
                 val dragOffset = maxOf(0f, oldView.translationX)
-                MiniTransitions.popHorizontal(root, oldView, view, dragOffsetX = dragOffset, tokens = ui.tokens, onEnd = onEnd)
+                MiniTransitions.popHorizontal(root, oldView, view, dragOffsetX = dragOffset, tokens = ui.tokens, onEnd = wrappedOnEnd)
             }
             effectiveTransition == NavTransition.SWAP && oldView != null -> {
-                MiniTransitions.swapContent(root, view, ui.tokens, onEnd)
+                MiniTransitions.swapContent(root, view, ui.tokens, wrappedOnEnd)
             }
             effectiveTransition == NavTransition.FADE -> {
                 attachSolePage(view)
-                MiniTransitions.enterFadeSlide(view, ui.tokens, fromRight = true, onEnd = onEnd)
+                MiniTransitions.enterFadeSlide(view, ui.tokens, fromRight = true, onEnd = wrappedOnEnd)
             }
             else -> {
                 attachSolePage(view)
-                onEnd?.invoke()
+                wrappedOnEnd()
             }
         }
     }
